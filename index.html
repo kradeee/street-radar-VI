@@ -402,7 +402,8 @@ const SECTIONS = [
   {id: 'shop', name: 'Negozi', cats: ['tab']}
 ];
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const RADIUS_KM = 50; // raggio per ricerca e categorie dell'indice
+const RINGS = [2, 6, 15, 35, 60]; // l'indice cerca a cerchi sempre più larghi: prima i vicini, poi gli altri
+const ENOUGH = 120;               // quando ne ho abbastanza smetto di allargare
 const START = {center: [12.4823, 41.8960], zoom: 15.6, pitch: 60, bearing: -24}; // Roma, finché non arriva il GPS
 const EMPTY = {type: 'FeatureCollection', features: []};
 const baseStyle = JSON.parse($('#mapstyle').textContent);
@@ -662,21 +663,34 @@ async function fetchWide(cats, term, km) {
   wideDone.add(key);
 }
 let lastWide = null;
-function wide(cats, term) {
+async function wide(cats, term) {
   lastWide = [cats, term];
-  const id = ++wideReq;
-  idx.wide = 'loading'; idx.wideKm = RADIUS_KM; renderIndex();
-  const done = () => { if (id !== wideReq) return; if (idx.open) { if (idx.level === 'place') { buildPlaces(true); applyFilter(); } renderIndex(); } };
-  fetchWide(cats, term, RADIUS_KM)
-    .then(() => { if (id !== wideReq) return; idx.wide = ''; done(); })
-    .catch(() => {
-      // Overpass non passa: uso Nominatim (parziale, ma i posti arrivano)
-      if (id !== wideReq) return;
-      idx.wideKm = term ? RADIUS_KM : 25; renderIndex();
-      return nomiCats(cats, idx.ref || ref(), idx.wideKm, term)
-        .then(() => { if (id !== wideReq) return; idx.wide = 'partial'; done(); })
-        .catch(err => { if (id !== wideReq) return; idx.wide = 'error'; idx.wideErr = lastOverpassFail || err.message; done(); });
-    });
+  const id = ++wideReq, stale = () => id !== wideReq;
+  const c = idx.ref || ref();
+  const show = () => { if (stale() || !idx.open) return; if (idx.level === 'place') { buildPlaces(true); applyFilter(); } renderIndex(); };
+  idx.wide = 'loading'; idx.wideKm = RINGS[0]; renderIndex();
+  let useOverpass = true, anyOk = false, partial = false, lastErr = '';
+  for (const km of RINGS) {
+    if (stale()) return;
+    idx.wideKm = km; renderIndex();
+    let ok = false;
+    if (useOverpass) {
+      try { await fetchWide(cats, term, km); ok = true; }
+      catch (err) { useOverpass = false; lastErr = lastOverpassFail || err.message; } // da qui in poi vado diretto sulla riserva
+    }
+    if (!ok) {
+      try { await nomiCats(cats, c, km, term); ok = true; partial = true; }
+      catch (err) { lastErr = lastErr || err.message; }
+    }
+    if (stale()) return;
+    if (ok) anyOk = true; else if (!anyOk) break;
+    show();
+    if (idx.level === 'place' && idx.list.length >= ENOUGH) break;
+  }
+  if (stale()) return;
+  idx.wide = !anyOk ? 'error' : partial ? 'partial' : '';
+  idx.wideErr = lastErr;
+  show();
 }
 function serverTerm() {
   // le parole che sono il nome di una categoria (es. "bancomat") filtrano solo in locale
@@ -713,7 +727,7 @@ function buildPlaces(keep) {
     if (!words.length) return true;
     const hay = norm([p.name, p.brand, p.addr, CATS[p.cat].label].join(' '));
     return words.every(w => hay.includes(w));
-  }).map(f => ({f, d: dist(r, f.geometry.coordinates)})).filter(x => x.d <= RADIUS_KM * 1000).sort((a, b) => a.d - b.d).slice(0, 200);
+  }).map(f => ({f, d: dist(r, f.geometry.coordinates)})).sort((a, b) => a.d - b.d).slice(0, 200);
   const i = selId ? idx.list.findIndex(x => x.f.properties.id === selId) : -1;
   idx.p = i >= 0 ? i : Math.min(idx.p, Math.max(idx.list.length - 1, 0));
 }
@@ -738,12 +752,12 @@ function renderIndex() {
   if (idx.level === 'place') {
     $('#ptitle').textContent = idx.cat ? CATS[idx.cat].label : 'Risultati';
     $('#pcount').textContent = idx.list.length ? `${idx.p + 1} / ${idx.list.length}` : '';
-    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>Cerco entro ${idx.wideKm || RADIUS_KM} km…</p>` : idx.wide === 'partial' ? '<p class="empty">Server principale non disponibile: risultati parziali dal servizio di riserva. <button type="button" class="retry">Riprova</button></p>' : idx.wide === 'error' ? `<p class="empty">Il server dei posti non risponde (${esc(idx.wideErr || 'occupato')}). <button type="button" class="retry">Riprova</button> <button type="button" class="retry diagb">Stato servizi</button></p>` : '';
+    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>${idx.list.length ? 'Allargo la ricerca' : 'Cerco nei dintorni'}: entro ${idx.wideKm} km…</p>` : idx.wide === 'partial' ? '<p class="empty">Server principale non disponibile: risultati parziali dal servizio di riserva. <button type="button" class="retry">Riprova</button></p>' : idx.wide === 'error' ? `<p class="empty">Il server dei posti non risponde (${esc(idx.wideErr || 'occupato')}). <button type="button" class="retry">Riprova</button> <button type="button" class="retry diagb">Stato servizi</button></p>` : '';
     list.innerHTML = note + (idx.list.length ? idx.list.map((x, i) => {
       const p = x.f.properties;
       const sub = idx.cat ? (p.addr || p.brand || CATS[p.cat].label) : [CATS[p.cat].label, p.addr || p.brand].filter(Boolean).join(' · ');
       return `<button type="button" role="option" class="row${i === idx.p ? ' sel' : ''}" data-i="${i}"><img alt="" src="${BLIP[p.cat].url}"><span class="t">${esc(p.name)}<small>${esc(sub)}</small></span><span class="n">${fmtDist(x.d)}</span></button>`;
-    }).join('') : (idx.wide === 'loading' ? '' : `<p class="empty">${idx.q ? 'Nessun risultato per “' + esc(idx.q) + '” entro ' + RADIUS_KM + ' km.' : 'Niente entro ' + RADIUS_KM + ' km.'}</p>`));
+    }).join('') : (idx.wide === 'loading' ? '' : `<p class="empty">${idx.q ? 'Nessun risultato per “' + esc(idx.q) + '”.' : 'Nessun posto trovato.'}</p>`));
   } else if (!sec.cats) {
     $('#ptitle').textContent = sec.name; $('#pcount').textContent = '';
     list.innerHTML = personalRows().map((r, i) =>
@@ -1359,8 +1373,8 @@ const TOUR = [
   {t: 'Benvenuto in Street Radar', target: null,
     b: 'La tua città come la mappa di un open world: edifici in 3D, i posti utili segnati con i blip, il percorso in rosa. Ti mostro come funziona in sei passi.'},
   {t: "L'indice", target: '#rail', mt: '#pIndex',
-    mb: 'Tocca Indice nella barra in basso: in cima al pannello trovi le sezioni (Personale, Soldi, Veicoli, Cibo e bevande, Negozi). Scegli una categoria e ottieni i posti dal più vicino entro 50 km, ognuno con la sua scheda. C\'è anche la barra per cercare per nome, marca o via.',
-    b: 'Sul bordo sinistro ci sono le sezioni: Personale, Soldi, Veicoli, Cibo e bevande, Negozi. Apri una sezione, scegli una categoria e ottieni l\'elenco dei posti dal più vicino, con la scheda di ognuno. In ogni sezione c\'è anche una barra per cercare per nome, marca o via entro 50 km, per esempio «McDonald» in Cibo e bevande. Sulla mappa restano solo quei blip. Da tastiera: <kbd>I</kbd> apre l\'indice, le frecce scorrono, <kbd>Invio</kbd> sceglie.'},
+    mb: 'Tocca Indice nella barra in basso: in cima al pannello trovi le sezioni (Personale, Soldi, Veicoli, Cibo e bevande, Negozi). Scegli una categoria e ottieni i posti in ordine dal più vicino al più lontano, ognuno con la sua scheda. C\'è anche la barra per cercare per nome, marca o via.',
+    b: 'Sul bordo sinistro ci sono le sezioni: Personale, Soldi, Veicoli, Cibo e bevande, Negozi. Apri una sezione, scegli una categoria e ottieni l\'elenco dei posti dal più vicino, con la scheda di ognuno. In ogni sezione c\'è anche una barra per cercare per nome, marca o via, per esempio «McDonald» in Cibo e bevande. Sulla mappa restano solo quei blip. Da tastiera: <kbd>I</kbd> apre l\'indice, le frecce scorrono, <kbd>Invio</kbd> sceglie.'},
   {t: 'Muoversi sulla mappa', target: null,
     mb: 'Un dito per spostarti, due dita per zoom e rotazione, due dita trascinate su o giù per inclinare la vista.',
     b: 'Trascina per spostarti, rotella o pizzico per lo zoom, tasto destro trascinato o due dita per ruotare e inclinare. Da tastiera: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> per muoverti, <kbd>Q</kbd> <kbd>E</kbd> per ruotare, <kbd>R</kbd> <kbd>F</kbd> per inclinare.'},
