@@ -1,0 +1,58 @@
+name: Aggiorna i posti (Italia)
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'   # ogni lunedì alle 03:17 UTC
+  workflow_dispatch:        # avvio a mano dalla scheda Actions
+  push:
+    branches: [main]
+    paths:
+      - 'tools/**'
+      - '.github/workflows/dati.yml'
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: dati
+  cancel-in-progress: false
+
+jobs:
+  dati:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Strumenti
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q osmium-tool
+          pip install -q osmium
+
+      - name: Scarico OpenStreetMap per l'Italia (Geofabrik)
+        run: curl -sSfL --retry 3 -o italy.osm.pbf https://download.geofabrik.de/europe/italy-latest.osm.pbf
+
+      - name: Tengo solo tabacchi, banche, bancomat, distributori, colonnine e fast food
+        run: osmium tags-filter italy.osm.pbf nw/shop=tobacco nw/amenity=bank,atm,fuel,charging_station,fast_food -o posti.osm.pbf --overwrite
+
+      - name: Divido i posti per zona
+        run: python tools/build_dati.py posti.osm.pbf dati
+
+      - name: Pubblico i dati
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A dati
+          if git diff --cached --quiet; then echo "Nessuna novità"; exit 0; fi
+          git commit -q -m "Posti aggiornati al $(date -u +%F)"
+          git pull -q --rebase
+          git push
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || true

@@ -609,6 +609,55 @@ async function nomiCats(cats, c, km, term) {
   return got;
 }
 
+/* ---------- Dati "in casa": posti di tutta Italia preparati ogni settimana da GitHub ----------
+   Sono file statici del nostro stesso sito, uno per zona di circa 28 x 20 km: si scaricano solo quelli vicini,
+   senza code né limiti, e restano salvati sul telefono. Fuori dall'Italia si torna a Overpass. */
+const DCATS = ['tab', 'bank', 'atm', 'fuel', 'ev', 'food'];
+const ITALIA = [35.2, 6.4, 47.2, 18.7]; // sud, ovest, nord, est
+let dati = null;
+const celleFatte = new Set(), celleInCorso = new Map();
+const datiPronti = (location.protocol === 'file:' ? Promise.resolve(null) :
+  fetch('dati/indice.json', {cache: 'no-cache'}).then(r => r.ok ? r.json() : null).catch(() => null))
+  .then(j => { dati = j && j.celle ? j : null; return dati; });
+function inItalia(c) { return c[1] >= ITALIA[0] && c[1] <= ITALIA[2] && c[0] >= ITALIA[1] && c[0] <= ITALIA[3]; }
+function ingestRows(rows) {
+  for (const r of rows) {
+    const [lon, lat, ci, name, brand, hours, addr, id] = r, cat = DCATS[ci];
+    if (!cat) continue;
+    pois.set(id, {type: 'Feature', geometry: {type: 'Point', coordinates: [lon, lat]}, properties: {
+      id, cat, name: name || brand || CATS[cat].label, brand: brand && brand !== name ? brand : '', hours: hours || '', addr: addr || ''
+    }});
+  }
+}
+function cella(k) {
+  if (!celleInCorso.has(k)) {
+    celleInCorso.set(k, fetch(`dati/celle/${k}.json`)
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(rows => { celleFatte.add(k); return rows; })
+      .catch(e => { celleInCorso.delete(k); throw e; }));
+  }
+  return celleInCorso.get(k);
+}
+/* carica le celle entro km da c; restituisce false se la zona non è coperta dai nostri dati */
+async function caricaZona(c, km) {
+  await datiPronti;
+  if (!dati || !inItalia(c)) return false;
+  const C = dati.cella, dy = km / 111, dx = km / (111 * Math.cos(rad(c[1])));
+  const nuove = [];
+  for (let y = Math.floor((c[1] - dy) / C); y <= Math.floor((c[1] + dy) / C); y++)
+    for (let x = Math.floor((c[0] - dx) / C); x <= Math.floor((c[0] + dx) / C); x++) {
+      const k = y + '_' + x;
+      if (dati.celle[k] && !celleFatte.has(k)) nuove.push(k);
+    }
+  if (!nuove.length) return true;
+  const res = await Promise.allSettled(nuove.map(cella));
+  let n = 0;
+  for (const r of res) if (r.status === 'fulfilled') { ingestRows(r.value); n++; }
+  if (n) refresh();
+  if (n < nuove.length && !n) throw new Error('dati della zona non raggiungibili');
+  return true;
+}
+
 let retryT = null, retryWait = 8000;
 async function scan() {
   if (map.getZoom() < 13) { status('Avvicinati per scansionare la zona'); return; }
@@ -618,6 +667,8 @@ async function scan() {
   const box = [c.lat - hy, c.lng - hx, c.lat + hy, c.lng + hx];
   const inner = [c.lat - hy / 1.6, c.lng - hx / 1.6, c.lat + hy / 1.6, c.lng + hx / 1.6];
   if (scanned.some(s => s[0] <= inner[0] && s[1] <= inner[1] && s[2] >= inner[2] && s[3] >= inner[3])) return;
+  try { if (await caricaZona([c.lng, c.lat], Math.max(hx * 111 * Math.cos(rad(c.lat)), hy * 111) + 1)) { scanned.push(box); if (!drive && !busy) status(''); return; } }
+  catch (err) { /* i nostri file non arrivano: provo con Overpass */ }
   if (busy) { again = true; return; }
   busy = true; clearTimeout(retryT);
   let fallback = false;
@@ -672,6 +723,19 @@ async function wide(cats, term, force) {
   const c = idx.ref || ref();
   const show = () => { if (stale() || !idx.open) return; if (idx.level === 'place') { buildPlaces(true); applyFilter(); } renderIndex(); };
   idx.wide = 'loading'; idx.wideKm = RINGS[0]; renderIndex();
+  await datiPronti;
+  if (dati && inItalia(c)) {
+    let fail = false;
+    for (const km of (term ? [...RINGS, 100] : RINGS)) {
+      if (stale()) return;
+      idx.wideKm = km;
+      try { await caricaZona(c, km); } catch (err) { fail = true; break; }
+      if (stale()) return;
+      show();
+      if (idx.level === 'place' && idx.list.length >= ENOUGH) break;
+    }
+    if (!fail) { idx.wide = ''; show(); return; }
+  }
   let useOverpass = true, anyOk = false, partial = false, lastErr = '';
   for (const km of RINGS) {
     if (stale()) return;
@@ -1363,6 +1427,7 @@ async function runDiag() {
   const tiny = 'data=' + encodeURIComponent(`[out:json][timeout:10];node["amenity"="fuel"](around:2000,${c[1].toFixed(5)},${c[0].toFixed(5)});out 1;`);
   const post = {method: 'POST', body: tiny, headers: {'Content-Type': 'application/x-www-form-urlencoded'}};
   const checks = [
+    ['Posti della settimana', 'dati del sito', () => probe('dati/indice.json').then(r => r.ok && dati ? {ok: true, txt: r.txt + ' · del ' + new Date(dati.generato).toLocaleDateString('it-IT')} : r.ok ? r : {ok: false, txt: r.txt === 'HTTP 404' ? 'non ancora pronti' : r.txt})],
     ['Mappa e edifici', 'tiles.openfreemap.org', () => probe('https://tiles.openfreemap.org/planet')],
     ...OVERPASS.map(u => ['Posti (principale)', new URL(u).hostname, () => probe(u, post, 20000)]),
     ['Posti (riserva)', 'nominatim.openstreetmap.org', () => probe(NOMI + '?' + new URLSearchParams({format: 'jsonv2', q: '[amenity=fuel]', limit: '1', bounded: '1', viewbox: viewbox(c, 3)}))],
