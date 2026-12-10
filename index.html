@@ -137,6 +137,18 @@ body.drive #prompts{left:230px}
 #intro h2{margin:0;font:700 italic clamp(52px,12vw,120px)/.9 Oswald,Impact,sans-serif;color:#fff;text-shadow:0 6px 0 rgba(0,0,0,.35)}
 #intro p{margin:14px 0 0;font-weight:600;opacity:.85}
 
+/* Stato servizi */
+#diag{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:rgba(5,4,12,.72);padding:16px}
+#diag[hidden]{display:none}
+.dbox{width:min(460px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:20px;background:#0f1120;border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.7)}
+.dbox h3{margin:0;font-size:24px}
+.dsub{margin:4px 0 12px;color:var(--dim);font-size:14px}
+#dlist{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+#dlist li{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 4px;border-bottom:1px solid var(--line);font-size:14px}
+#dlist li b{flex:1;font-weight:600}
+#dlist li small{display:block;color:var(--dim);font-weight:400;font-size:12px}
+#dlist li span{font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
+#dlist .ok span{color:#3ddc84}#dlist .ko span{color:#ff6b6b}#dlist .wait span{color:var(--dim)}
 /* Guida al primo avvio */
 #tour{position:fixed;inset:0;z-index:30}
 #tour[hidden]{display:none}
@@ -254,11 +266,20 @@ body.drive #prompts{left:230px}
     <button id="pRemove" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Rimuovi destinazione</span><em>Rimuovi destinazione</em><kbd>Canc</kbd></button>
     <button id="p2d" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>Vista 2D</span><em>Vista 2D</em><kbd>V</kbd></button>
     <button id="pNorth" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l4 9h-8z"/><path d="M12 21l-4-9h8z"/></svg><span>Nord</span><em>Riporta a nord</em><kbd>N</kbd></button>
+    <button id="pDiag" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Stato servizi</span><em>Stato servizi</em><kbd>K</kbd></button>
     <button id="pHelp" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg><span>Aiuto</span><em>Aiuto</em><kbd>H</kbd></button>
   </div>
   <button id="pMore" type="button" aria-label="Altri comandi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg><em>Altro</em></button>
 </div>
 
+<div id="diag" hidden role="dialog" aria-modal="true" aria-labelledby="dtitle">
+  <div class="dbox">
+    <h3 id="dtitle" class="hd">Stato servizi</h3>
+    <p class="dsub">Provo ogni servizio da questo dispositivo, con la tua connessione.</p>
+    <ul id="dlist"></ul>
+    <div class="tb"><button class="bk" id="dcopy" type="button">Copia risultato</button><button class="bk" id="dagain" type="button">Ripeti</button><button class="nx" id="dclose" type="button">Chiudi</button></div>
+  </div>
+</div>
 <div id="status" role="status" hidden><i></i><span></span></div>
 
 <div id="tour" hidden role="dialog" aria-modal="true" aria-labelledby="ttitle">
@@ -509,12 +530,14 @@ function ingest(els) {
 }
 /* Overpass: una richiesta alla volta (i server pubblici danno pochi "slot" per utente),
    timeout per non restare appesi, e se un server rifiuta si passa al successivo. */
-let opChain = Promise.resolve(), opServer = 0;
+let opChain = Promise.resolve(), opServer = 0, lastOverpassFail = '';
 async function overpassRun(q, ms) {
-  const fails = [];
+  const fails = [], start = Date.now();
   for (let n = 0; n < OVERPASS.length; n++) {
+    const left = ms - (Date.now() - start);
+    if (n && left < 4000) break; // tempo finito: inutile far aspettare ancora
     const url = OVERPASS[(opServer + n) % OVERPASS.length];
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), n ? Math.max(left, 4000) : ms);
     try {
       const r = await fetch(url, {method: 'POST', body: 'data=' + encodeURIComponent(q), headers: {'Content-Type': 'application/x-www-form-urlencoded'}, signal: ctl.signal});
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -525,6 +548,7 @@ async function overpassRun(q, ms) {
     finally { clearTimeout(t); }
   }
   console.warn('Overpass non disponibile:', fails.join(' | '));
+  lastOverpassFail = fails.join(' · ');
   const e = new Error(fails.every(f => / HTTP 400$/.test(f)) ? 'richiesta non valida' : fails.some(f => /timeout| HTTP 50[34]$/.test(f)) ? 'server lento' : 'server occupati');
   throw e;
 }
@@ -532,6 +556,53 @@ function overpass(q, ms) {
   const run = opChain.then(() => overpassRun(q, ms || 30000));
   opChain = run.catch(() => {});
   return run;
+}
+
+/* Riserva: se Overpass non risponde, chiedo i posti a Nominatim (il motore di ricerca di OpenStreetMap).
+   Dà al massimo 40 risultati per richiesta e ne accetta una al secondo, quindi è parziale ma funziona. */
+const NOMI = 'https://nominatim.openstreetmap.org/search';
+const NTAG = {tab: 'shop=tobacco', bank: 'amenity=bank', atm: 'amenity=atm', fuel: 'amenity=fuel', ev: 'amenity=charging_station', food: 'amenity=fast_food'};
+let nomiChain = Promise.resolve(), nomiLast = 0;
+function nomi(params) {
+  const run = nomiChain.then(async () => {
+    const wait = Math.max(0, nomiLast + 1100 - Date.now());
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    nomiLast = Date.now();
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const qs = new URLSearchParams({format: 'jsonv2', addressdetails: '1', extratags: '1', 'accept-language': 'it', limit: '40', bounded: '1', ...params});
+      const r = await fetch(NOMI + '?' + qs, {signal: ctl.signal});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  });
+  nomiChain = run.catch(() => {});
+  return run;
+}
+function viewbox(c, km) {
+  const dy = km / 111, dx = km / (111 * Math.cos(rad(c[1])));
+  return [c[0] - dx, c[1] + dy, c[0] + dx, c[1] - dy].map(v => v.toFixed(5)).join(',');
+}
+function nomiEls(arr) {
+  return (arr || []).map(x => {
+    const a = x.address || {}, e = x.extratags || {};
+    const tags = {[x.category]: x.type, name: x.name, brand: e.brand, operator: e.operator, opening_hours: e.opening_hours,
+      'addr:street': a.road, 'addr:housenumber': a.house_number, 'addr:city': a.city || a.town || a.village};
+    for (const k in tags) if (!tags[k]) delete tags[k];
+    return {type: x.osm_type || 'node', id: x.osm_id, lat: +x.lat, lon: +x.lon, tags};
+  });
+}
+async function nomiCats(cats, c, km, term) {
+  let got = 0, fails = 0;
+  if (term) {
+    try { const els = nomiEls(await nomi({q: term, viewbox: viewbox(c, km)})); ingest(els); got += els.length; } catch (err) { fails++; }
+  } else {
+    for (const k of cats) {
+      try { const els = nomiEls(await nomi({q: `[${NTAG[k]}]`, viewbox: viewbox(c, km)})); ingest(els); got += els.length; } catch (err) { fails++; }
+    }
+  }
+  if (fails && !got) throw new Error('anche il servizio di riserva non risponde');
+  return got;
 }
 
 let retryT = null, retryWait = 8000;
@@ -545,13 +616,19 @@ async function scan() {
   if (scanned.some(s => s[0] <= inner[0] && s[1] <= inner[1] && s[2] >= inner[2] && s[3] >= inner[3])) return;
   if (busy) { again = true; return; }
   busy = true; clearTimeout(retryT);
+  let fallback = false;
   if (!drive) status('Carico i posti della zona…', true);
   const bb = box.map(v => v.toFixed(5)).join(',');
   const q = `[out:json][timeout:25];(nwr["shop"="tobacco"](${bb});nwr["amenity"~"^(bank|atm|fuel|charging_station|fast_food)$"](${bb}););out center tags;`;
   let ok = false;
-  try { ingest((await overpass(q, 30000)).elements || []); scanned.push(box); ok = true; } catch (err) { /* gestito sotto */ }
+  try { ingest((await overpass(q, 30000)).elements || []); scanned.push(box); ok = true; }
+  catch (err) {
+    if (!drive) status('Server principale lento: uso quello di riserva…', true);
+    try { await nomiCats(Object.keys(CATS), [c.lng, c.lat], Math.max(hx * 111 * Math.cos(rad(c.lat)), hy * 111)); scanned.push(box); ok = true; fallback = true; }
+    catch (e2) { /* gestito sotto */ }
+  }
   busy = false;
-  if (ok) { retryWait = 8000; if (!drive) status(''); }
+  if (ok) { retryWait = 8000; if (!drive) status(fallback ? 'Posti dal servizio di riserva: potrebbero mancarne alcuni' : ''); }
   else {
     // niente "riprovo al prossimo spostamento": riprovo da solo, aspettando sempre un po' di più
     status(`Server dei posti occupato, riprovo tra ${Math.round(retryWait / 1000)} s`);
@@ -580,7 +657,7 @@ async function fetchWide(cats, term, km) {
   let q;
   if (term) { const re = looseRe(term); q = all + '->.a;(' + ['name', 'brand', 'operator', 'addr:street'].map(t => `nwr.a["${t}"~"${re}",i];`).join('') + ');'; }
   else q = all + ';';
-  const j = await overpass(`[out:json][timeout:40];${q}out center tags;`, 45000);
+  const j = await overpass(`[out:json][timeout:30];${q}out center tags;`, 32000);
   ingest(j.elements || []);
   wideDone.add(key);
 }
@@ -593,12 +670,12 @@ function wide(cats, term) {
   fetchWide(cats, term, RADIUS_KM)
     .then(() => { if (id !== wideReq) return; idx.wide = ''; done(); })
     .catch(() => {
-      // il raggio pieno non passa: provo almeno i dintorni
+      // Overpass non passa: uso Nominatim (parziale, ma i posti arrivano)
       if (id !== wideReq) return;
-      idx.wideKm = 15; renderIndex();
-      return fetchWide(cats, term, 15)
+      idx.wideKm = term ? RADIUS_KM : 25; renderIndex();
+      return nomiCats(cats, idx.ref || ref(), idx.wideKm, term)
         .then(() => { if (id !== wideReq) return; idx.wide = 'partial'; done(); })
-        .catch(err => { if (id !== wideReq) return; idx.wide = 'error'; idx.wideErr = err.message; done(); });
+        .catch(err => { if (id !== wideReq) return; idx.wide = 'error'; idx.wideErr = lastOverpassFail || err.message; done(); });
     });
 }
 function serverTerm() {
@@ -661,7 +738,7 @@ function renderIndex() {
   if (idx.level === 'place') {
     $('#ptitle').textContent = idx.cat ? CATS[idx.cat].label : 'Risultati';
     $('#pcount').textContent = idx.list.length ? `${idx.p + 1} / ${idx.list.length}` : '';
-    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>Cerco entro ${idx.wideKm || RADIUS_KM} km…</p>` : idx.wide === 'partial' ? '<p class="empty">Server lento: per ora vedi i posti entro 15 km.</p>' : idx.wide === 'error' ? `<p class="empty">Il server dei posti non risponde (${esc(idx.wideErr || 'occupato')}): per ora vedi solo i posti vicini. <button type="button" class="retry">Riprova</button></p>` : '';
+    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>Cerco entro ${idx.wideKm || RADIUS_KM} km…</p>` : idx.wide === 'partial' ? '<p class="empty">Server principale non disponibile: risultati parziali dal servizio di riserva. <button type="button" class="retry">Riprova</button></p>' : idx.wide === 'error' ? `<p class="empty">Il server dei posti non risponde (${esc(idx.wideErr || 'occupato')}). <button type="button" class="retry">Riprova</button> <button type="button" class="retry diagb">Stato servizi</button></p>` : '';
     list.innerHTML = note + (idx.list.length ? idx.list.map((x, i) => {
       const p = x.f.properties;
       const sub = idx.cat ? (p.addr || p.brand || CATS[p.cat].label) : [CATS[p.cat].label, p.addr || p.brand].filter(Boolean).join(' · ');
@@ -756,6 +833,7 @@ $('#rail').addEventListener('click', e => {
   hideCard(); openIndex(i);
 });
 $('#list').addEventListener('click', e => {
+  if (e.target.closest('.diagb')) { openDiag(); return; }
   if (e.target.closest('.retry')) { if (lastWide) wide(lastWide[0], lastWide[1]); return; }
   const b = e.target.closest('.row'); if (!b) return;
   const i = +b.dataset.i;
@@ -1175,6 +1253,7 @@ map.on('move', syncMini);
 /* ---------- Tastiera ---------- */
 const PAN = {w: [0, -140], s: [0, 140], a: [-140, 0], d: [140, 0], arrowup: [0, -140], arrowdown: [0, 140], arrowleft: [-140, 0], arrowright: [140, 0]};
 addEventListener('keydown', e => {
+  if (!$('#diag').hidden) { if (e.key === 'Escape') { $('#diag').hidden = true; e.preventDefault(); } return; }
   if (!$('#tour').hidden) {
     if (e.key === 'Escape') endTour(); else if (e.key === 'ArrowRight' || e.key === 'Enter') tourGo(1); else if (e.key === 'ArrowLeft') tourGo(-1); else return;
     e.preventDefault(); return;
@@ -1214,6 +1293,7 @@ addEventListener('keydown', e => {
   else if (k === 'm') setTravel(travel === 'foot' ? 'car' : 'foot');
   else if (k === 'g') setDrive(!drive);
   else if (k === 'h') startTour();
+  else if (k === 'k') openDiag();
   else if (k === 'escape') { if (!$('#card').hidden) hideCard(); else if (idx.open) closeIndex(); }
   else return;
   e.preventDefault();
@@ -1231,6 +1311,47 @@ $('#searchbar').addEventListener('submit', async e => {
     status(''); closeSearch();
     map.flyTo({center: [+j[0].lon, +j[0].lat], zoom: 16.2, pitch: 60, duration: 2500});
   } catch (err) { status('Ricerca non disponibile in questo momento'); }
+});
+
+/* ---------- Stato servizi (diagnostica dal telefono) ---------- */
+function probe(url, opt, ms) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 15000), t0 = performance.now();
+  return fetch(url, {...opt, signal: ctl.signal, cache: 'no-store'})
+    .then(r => ({ok: r.ok, txt: r.ok ? Math.round(performance.now() - t0) + ' ms' : 'HTTP ' + r.status}))
+    .catch(e => ({ok: false, txt: e.name === 'AbortError' ? 'timeout' : 'bloccato / rete'}))
+    .finally(() => clearTimeout(t));
+}
+let diagRes = [];
+async function runDiag() {
+  const c = me || map.getCenter().toArray(), ll = `${c[0].toFixed(5)},${c[1].toFixed(5)}`;
+  const tiny = 'data=' + encodeURIComponent(`[out:json][timeout:10];node["amenity"="fuel"](around:2000,${c[1].toFixed(5)},${c[0].toFixed(5)});out 1;`);
+  const post = {method: 'POST', body: tiny, headers: {'Content-Type': 'application/x-www-form-urlencoded'}};
+  const checks = [
+    ['Mappa e edifici', 'tiles.openfreemap.org', () => probe('https://tiles.openfreemap.org/planet')],
+    ...OVERPASS.map(u => ['Posti (principale)', new URL(u).hostname, () => probe(u, post, 20000)]),
+    ['Posti (riserva)', 'nominatim.openstreetmap.org', () => probe(NOMI + '?' + new URLSearchParams({format: 'jsonv2', q: '[amenity=fuel]', limit: '1', bounded: '1', viewbox: viewbox(c, 3)}))],
+    ['Percorsi', 'routing.openstreetmap.de', () => probe(`${ROUTERS.car[0]}${ll};${(c[0] + 0.003).toFixed(5)},${c[1].toFixed(5)}?overview=false`)],
+    ['Percorsi (riserva)', 'router.project-osrm.org', () => probe(`${ROUTERS.car[1]}${ll};${(c[0] + 0.003).toFixed(5)},${c[1].toFixed(5)}?overview=false`)]
+  ];
+  diagRes = checks.map(([n, host]) => ({n, host, st: 'wait', txt: 'in prova…'}));
+  const draw = () => {
+    $('#dlist').innerHTML = `<li class="${navigator.onLine ? 'ok' : 'ko'}"><b>Connessione<small>${location.host || 'file locale'}${matchMedia('(display-mode: standalone)').matches ? ' · app installata' : ''}</small></b><span>${navigator.onLine ? 'online' : 'offline'}</span></li>` +
+      diagRes.map(d => `<li class="${d.st}"><b>${esc(d.n)}<small>${esc(d.host)}</small></b><span>${d.st === 'ok' ? '✓ ' : d.st === 'ko' ? '✗ ' : ''}${esc(d.txt)}</span></li>`).join('');
+  };
+  draw();
+  for (let i = 0; i < checks.length; i++) {
+    const r = await checks[i][2]();
+    diagRes[i].st = r.ok ? 'ok' : 'ko'; diagRes[i].txt = r.txt; draw();
+  }
+}
+function openDiag() { $('#diag').hidden = false; $('#dclose').focus(); runDiag(); }
+$('#pDiag').addEventListener('click', openDiag);
+$('#dclose').addEventListener('click', () => { $('#diag').hidden = true; });
+$('#dagain').addEventListener('click', runDiag);
+$('#dcopy').addEventListener('click', async () => {
+  const txt = 'Street Radar - stato servizi\n' + diagRes.map(d => `${d.n} (${d.host}): ${d.st === 'ok' ? 'OK' : 'ERRORE'} ${d.txt}`).join('\n');
+  try { await navigator.clipboard.writeText(txt); $('#dcopy').textContent = 'Copiato'; } catch (e) { $('#dcopy').textContent = 'Copia non riuscita'; }
+  setTimeout(() => { $('#dcopy').textContent = 'Copia risultato'; }, 2000);
 });
 
 /* ---------- Guida al primo avvio ---------- */
