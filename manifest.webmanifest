@@ -1,0 +1,16 @@
+{
+  "name": "Street Radar",
+  "short_name": "Street Radar",
+  "description": "Mappa 3D della città in stile open world: tabacchi, banche, distributori e fast food, con percorso e modalità guida.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0d16",
+  "theme_color": "#0b0d16",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
