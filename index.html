@@ -378,7 +378,7 @@ const SECTIONS = [
   {id: 'food', name: 'Cibo e bevande', cats: ['food']},
   {id: 'shop', name: 'Negozi', cats: ['tab']}
 ];
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const RADIUS_KM = 100; // raggio per ricerca e categorie dell'indice
 const START = {center: [12.4823, 41.8960], zoom: 15.6, pitch: 60, bearing: -24}; // Roma, finché non arriva il GPS
 const EMPTY = {type: 'FeatureCollection', features: []};
@@ -474,8 +474,8 @@ map.on('load', () => {
   addLayers(map, false);
   $('#intro').classList.add('gone');
   if (mq.matches) for (const a of document.querySelectorAll('.maplibregl-ctrl-attrib')) a.classList.remove('maplibregl-compact-show');
-  scan();
-  if (!store(TOUR_KEY)) setTimeout(() => startTour(), 700); else locate();
+  if (!store(TOUR_KEY)) { scan(); setTimeout(() => startTour(), 700); }
+  else { locate(); firstScanT = setTimeout(scan, 5000); }
 });
 mini.on('load', () => addLayers(mini, true));
 map.on('error', e => { if (e && e.error && /fetch|tile|Failed/i.test(String(e.error.message))) status('Problema nel caricare la mappa: controlla la connessione'); });
@@ -505,6 +505,33 @@ function ingest(els) {
   }
   refresh();
 }
+/* Overpass: una richiesta alla volta (i server pubblici danno pochi "slot" per utente),
+   timeout per non restare appesi, e se un server rifiuta si passa al successivo. */
+let opChain = Promise.resolve(), opServer = 0;
+async function overpassRun(q, ms) {
+  const fails = [];
+  for (let n = 0; n < OVERPASS.length; n++) {
+    const url = OVERPASS[(opServer + n) % OVERPASS.length];
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, {method: 'POST', body: 'data=' + encodeURIComponent(q), headers: {'Content-Type': 'application/x-www-form-urlencoded'}, signal: ctl.signal});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      opServer = (opServer + n) % OVERPASS.length; // la prossima volta riparto da quello che ha funzionato
+      return j;
+    } catch (err) { fails.push(new URL(url).hostname + ' ' + (err.name === 'AbortError' ? 'timeout' : err.message)); }
+    finally { clearTimeout(t); }
+  }
+  console.warn('Overpass non disponibile:', fails.join(' | '));
+  throw new Error('server occupati');
+}
+function overpass(q, ms) {
+  const run = opChain.then(() => overpassRun(q, ms || 30000));
+  opChain = run.catch(() => {});
+  return run;
+}
+
+let retryT = null, retryWait = 8000;
 async function scan() {
   if (map.getZoom() < 13) { status('Avvicinati per scansionare la zona'); return; }
   const b = map.getBounds(), c = map.getCenter();
@@ -514,38 +541,30 @@ async function scan() {
   const inner = [c.lat - hy / 1.6, c.lng - hx / 1.6, c.lat + hy / 1.6, c.lng + hx / 1.6];
   if (scanned.some(s => s[0] <= inner[0] && s[1] <= inner[1] && s[2] >= inner[2] && s[3] >= inner[3])) return;
   if (busy) { again = true; return; }
-  busy = true; status('Scansione della zona…', true);
+  busy = true; clearTimeout(retryT);
+  if (!drive) status('Carico i posti della zona…', true);
   const bb = box.map(v => v.toFixed(5)).join(',');
   const q = `[out:json][timeout:25];(nwr["shop"="tobacco"](${bb});nwr["amenity"~"^(bank|atm|fuel|charging_station|fast_food)$"](${bb}););out center tags;`;
   let ok = false;
-  for (const url of OVERPASS) {
-    try {
-      const r = await fetch(url, {method: 'POST', body: 'data=' + encodeURIComponent(q), headers: {'Content-Type': 'application/x-www-form-urlencoded'}});
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = await r.json();
-      ingest(j.elements || []); scanned.push(box); ok = true; break;
-    } catch (err) { /* provo il server successivo */ }
-  }
+  try { ingest((await overpass(q, 30000)).elements || []); scanned.push(box); ok = true; } catch (err) { /* gestito sotto */ }
   busy = false;
-  status(ok ? 'Zona scansionata' : 'Server dei dati occupato: riprovo al prossimo spostamento');
+  if (ok) { retryWait = 8000; if (!drive) status(''); }
+  else {
+    // niente "riprovo al prossimo spostamento": riprovo da solo, aspettando sempre un po' di più
+    status(`Server dei posti occupato, riprovo tra ${Math.round(retryWait / 1000)} s`);
+    retryT = setTimeout(scan, retryWait);
+    retryWait = Math.min(retryWait * 2, 60000);
+  }
   if (again) { again = false; scan(); }
 }
 let scanT;
-map.on('moveend', () => { clearTimeout(scanT); scanT = setTimeout(scan, 400); });
+map.on('moveend', () => { clearTimeout(scanT); clearTimeout(firstScanT); scanT = setTimeout(scan, 500); });
+let firstScanT = null;
 
 /* ---------- Ricerca ad ampio raggio (100 km) ---------- */
 const SEL = {tab: '["shop"="tobacco"]', bank: '["amenity"="bank"]', atm: '["amenity"="atm"]', fuel: '["amenity"="fuel"]', ev: '["amenity"="charging_station"]', food: '["amenity"="fast_food"]'};
 const VOW = {a: '[aàáâ]', e: '[eèéê]', i: '[iìíî]', o: '[oòóô]', u: '[uùúû]'};
 function looseRe(w) { return [...norm(w)].map(c => VOW[c] || (/[a-z0-9]/.test(c) ? c : '.')).join(''); }
-async function overpass(q) {
-  for (const url of OVERPASS) {
-    try {
-      const r = await fetch(url, {method: 'POST', body: 'data=' + encodeURIComponent(q), headers: {'Content-Type': 'application/x-www-form-urlencoded'}});
-      if (r.ok) return await r.json();
-    } catch (err) { /* provo il server successivo */ }
-  }
-  throw new Error('server occupati');
-}
 const wideDone = new Set();
 let wideReq = 0, wideT;
 async function fetchWide(cats, term) {
@@ -558,7 +577,7 @@ async function fetchWide(cats, term) {
     if (term) { const re = looseRe(term); for (const t of ['name', 'brand', 'operator', 'addr:street']) body += `nwr${SEL[k]}["${t}"~"${re}",i]${around};`; }
     else body += `nwr${SEL[k]}${around};`;
   }
-  const j = await overpass(`[out:json][timeout:90];(${body});out center tags;`);
+  const j = await overpass(`[out:json][timeout:60];(${body});out center tags;`, 70000);
   ingest(j.elements || []);
   wideDone.add(key);
 }
@@ -806,7 +825,7 @@ function locate() {
   watchId = navigator.geolocation.watchPosition(p => {
     if (sim) return;
     onFix(p.coords.longitude, p.coords.latitude, p.coords.heading, p.coords.speed);
-  }, () => { watchId = null; status('Posizione non disponibile: esplora pure a mano'); }, {enableHighAccuracy: true, maximumAge: 2000});
+  }, () => { watchId = null; status('Posizione non disponibile: esplora pure a mano'); if (!scanned.length) { clearTimeout(firstScanT); scan(); } }, {enableHighAccuracy: true, maximumAge: 2000});
 }
 
 /* ---------- Modalità guida ---------- */
