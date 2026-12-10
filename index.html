@@ -93,7 +93,7 @@ body.idx #card{left:calc(var(--rail) + 346px)}
 @media (hover:none){#prompts kbd{display:none}#prompts button{padding:0 12px;border-radius:20px;background:var(--panel);border:1px solid var(--line);text-shadow:none;font-size:12px}}
 
 /* Cursore centrale */
-#reticle{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border:2.5px solid rgba(255,255,255,.9);border-radius:50%;z-index:2;pointer-events:none;box-shadow:0 0 0 2px rgba(0,0,0,.35),inset 0 0 0 2px rgba(0,0,0,.25)}
+#reticle{position:absolute;left:50%;top:50%;transition:left .35s,top .35s;width:34px;height:34px;margin:-17px 0 0 -17px;border:2.5px solid rgba(255,255,255,.9);border-radius:50%;z-index:2;pointer-events:none;box-shadow:0 0 0 2px rgba(0,0,0,.35),inset 0 0 0 2px rgba(0,0,0,.25)}
 #reticle::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#fff}
 
 /* Cerca */
@@ -403,7 +403,7 @@ const SECTIONS = [
 ];
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const RINGS = [2, 6, 15, 35, 60]; // l'indice cerca a cerchi sempre più larghi: prima i vicini, poi gli altri
-const ENOUGH = 120;               // quando ne ho abbastanza smetto di allargare
+const ENOUGH = 60;                // quando ne ho abbastanza smetto di allargare
 const START = {center: [12.4823, 41.8960], zoom: 15.6, pitch: 60, bearing: -24}; // Roma, finché non arriva il GPS
 const EMPTY = {type: 'FeatureCollection', features: []};
 const baseStyle = JSON.parse($('#mapstyle').textContent);
@@ -553,8 +553,11 @@ async function overpassRun(q, ms) {
   const e = new Error(fails.every(f => / HTTP 400$/.test(f)) ? 'richiesta non valida' : fails.some(f => /timeout| HTTP 50[34]$/.test(f)) ? 'server lento' : 'server occupati');
   throw e;
 }
-function overpass(q, ms) {
-  const run = opChain.then(() => overpassRun(q, ms || 30000));
+/* se Overpass è appena andato male, per qualche minuto non lo aspetto nemmeno: vado diretto sulla riserva */
+let overpassDownUntil = 0;
+function overpass(q, ms, force) {
+  if (!force && Date.now() < overpassDownUntil) return Promise.reject(new Error(lastOverpassFail || 'server principale non disponibile'));
+  const run = opChain.then(() => overpassRun(q, ms || 15000)).then(j => { overpassDownUntil = 0; return j; }, e => { overpassDownUntil = Date.now() + 3 * 60000; throw e; });
   opChain = run.catch(() => {});
   return run;
 }
@@ -622,7 +625,7 @@ async function scan() {
   const bb = box.map(v => v.toFixed(5)).join(',');
   const q = `[out:json][timeout:25];(nwr["shop"="tobacco"](${bb});nwr["amenity"~"^(bank|atm|fuel|charging_station|fast_food)$"](${bb}););out center tags;`;
   let ok = false;
-  try { ingest((await overpass(q, 30000)).elements || []); scanned.push(box); ok = true; }
+  try { ingest((await overpass(q, 12000)).elements || []); scanned.push(box); ok = true; }
   catch (err) {
     if (!drive) status('Server principale lento: uso quello di riserva…', true);
     try { await nomiCats(Object.keys(CATS), [c.lng, c.lat], Math.max(hx * 111 * Math.cos(rad(c.lat)), hy * 111)); scanned.push(box); ok = true; fallback = true; }
@@ -648,7 +651,7 @@ const VOW = {a: '[aàáâ]', e: '[eèéê]', i: '[iìíî]', o: '[oòóô]', u: 
 function looseRe(w) { return [...norm(w)].map(c => VOW[c] || (/[a-z0-9]/.test(c) ? c : '.')).join(''); }
 const wideDone = new Set();
 let wideReq = 0, wideT;
-async function fetchWide(cats, term, km) {
+async function fetchWide(cats, term, km, force) {
   const c = idx.ref || ref();
   const key = cats.join(',') + '|' + term + '|' + km + '|' + c[1].toFixed(2) + ',' + c[0].toFixed(2);
   if (wideDone.has(key)) return;
@@ -658,12 +661,12 @@ async function fetchWide(cats, term, km) {
   let q;
   if (term) { const re = looseRe(term); q = all + '->.a;(' + ['name', 'brand', 'operator', 'addr:street'].map(t => `nwr.a["${t}"~"${re}",i];`).join('') + ');'; }
   else q = all + ';';
-  const j = await overpass(`[out:json][timeout:30];${q}out center tags;`, 32000);
+  const j = await overpass(`[out:json][timeout:${km <= 6 ? 10 : 20}];${q}out center tags;`, km <= 6 ? 9000 : 18000, force);
   ingest(j.elements || []);
   wideDone.add(key);
 }
 let lastWide = null;
-async function wide(cats, term) {
+async function wide(cats, term, force) {
   lastWide = [cats, term];
   const id = ++wideReq, stale = () => id !== wideReq;
   const c = idx.ref || ref();
@@ -675,7 +678,7 @@ async function wide(cats, term) {
     idx.wideKm = km; renderIndex();
     let ok = false;
     if (useOverpass) {
-      try { await fetchWide(cats, term, km); ok = true; }
+      try { await fetchWide(cats, term, km, force); ok = true; }
       catch (err) { useOverpass = false; lastErr = lastOverpassFail || err.message; } // da qui in poi vado diretto sulla riserva
     }
     if (!ok) {
@@ -773,9 +776,9 @@ function renderIndex() {
 function openIndex(s) {
   if (drive) return;
   idx.open = true; idx.s = s ?? idx.s; idx.level = s != null ? 'cat' : 'sec'; idx.c = 0; idx.cat = null; idx.q = ''; idx.wide = ''; wideReq++;
-  applyFilter(); renderIndex();
+  applyFilter(); renderIndex(); refreshPad();
 }
-function closeIndex() { idx.open = false; idx.level = 'sec'; idx.cat = null; idx.q = ''; idx.wide = ''; wideReq++; clearTimeout(wideT); $('#pq').blur(); hideCard(); applyFilter(); renderIndex(); }
+function closeIndex() { idx.open = false; idx.level = 'sec'; idx.cat = null; idx.q = ''; idx.wide = ''; wideReq++; clearTimeout(wideT); $('#pq').blur(); hideCard(); applyFilter(); renderIndex(); refreshPad(); }
 function enterCat(i) {
   const sec = SECTIONS[idx.s];
   idx.c = i;
@@ -785,18 +788,35 @@ function enterCat(i) {
   if (idx.list.length) selectPlace(0); else hideCard();
   wide([idx.cat], '');
 }
-function viewOffset() {
+/* area della mappa non coperta da pannello e scheda: lì va il centro (e il cursore) */
+const ZERO = {top: 0, bottom: 0, left: 0, right: 0};
+function panePad() {
+  if (drive) return null;
   const els = [$('#card'), $('#panel')].filter(e => !e.hidden && getComputedStyle(e).display !== 'none');
-  if (!els.length) return [0, 0];
-  if (mq.matches) { const top = Math.min(...els.map(e => e.getBoundingClientRect().top)); return [0, Math.round((top - innerHeight) / 2)]; }
-  return [Math.round(Math.max(...els.map(e => e.getBoundingClientRect().right)) / 2), 0];
+  if (!els.length) return ZERO;
+  const box = map.getContainer().getBoundingClientRect();
+  if (mq.matches) { const top = Math.min(...els.map(e => e.getBoundingClientRect().top)); return {...ZERO, bottom: Math.max(0, Math.round(box.bottom - top))}; }
+  return {...ZERO, left: Math.max(0, Math.round(Math.max(...els.map(e => e.getBoundingClientRect().right)) - box.left))};
+}
+function placeReticle(pad) {
+  const r = $('#reticle');
+  r.style.left = `calc(${pad.left}px + (100% - ${pad.left + pad.right}px) / 2)`;
+  r.style.top = `calc(${pad.top}px + (100% - ${pad.top + pad.bottom}px) / 2)`;
+}
+function refreshPad() {
+  const pad = panePad(); if (!pad) return;
+  placeReticle(pad);
+  const cur = map.getPadding();
+  if (['top', 'bottom', 'left', 'right'].some(k => Math.abs((cur[k] || 0) - pad[k]) > 2)) map.easeTo({padding: pad, duration: 350});
 }
 function selectPlace(i) {
   if (!idx.list[i]) return;
   idx.p = i; renderIndex();
   const f = idx.list[i].f;
   showCard(f);
-  map.flyTo({center: f.geometry.coordinates, zoom: Math.max(map.getZoom(), 16.3), duration: 900, offset: viewOffset()});
+  const pad = panePad() || ZERO;
+  placeReticle(pad);
+  map.flyTo({center: f.geometry.coordinates, zoom: Math.max(map.getZoom(), 16.3), duration: 900, padding: pad});
 }
 function back() {
   if (!idx.open) return;
@@ -848,7 +868,7 @@ $('#rail').addEventListener('click', e => {
 });
 $('#list').addEventListener('click', e => {
   if (e.target.closest('.diagb')) { openDiag(); return; }
-  if (e.target.closest('.retry')) { if (lastWide) wide(lastWide[0], lastWide[1]); return; }
+  if (e.target.closest('.retry')) { if (lastWide) wide(lastWide[0], lastWide[1], true); return; }
   const b = e.target.closest('.row'); if (!b) return;
   const i = +b.dataset.i;
   if (idx.level === 'place') selectPlace(i); else enterCat(i);
@@ -872,8 +892,9 @@ function showCard(f) {
   el.querySelector('.dest').textContent = isWp(ll) ? 'Rimuovi destinazione' : 'Imposta destinazione';
   el.hidden = false;
   document.body.classList.add('cardon');
+  placeReticle(panePad() || ZERO);
 }
-function hideCard() { cardF = null; $('#card').hidden = true; document.body.classList.remove('cardon'); }
+function hideCard() { cardF = null; $('#card').hidden = true; document.body.classList.remove('cardon'); refreshPad(); }
 function isWp(ll) { return wp && Math.abs(wp[0] - ll[0]) < 1e-7 && Math.abs(wp[1] - ll[1]) < 1e-7; }
 function cardDest() {
   if (!cardF) return;
@@ -1011,6 +1032,7 @@ function setDrive(on) {
     if (me) camEnter(); else { locate(); status('Modalità guida: aspetto il GPS…', true); }
   } else {
     stopSim();
+    placeReticle(ZERO);
     map.easeTo({padding: {top: 0, bottom: 0, left: 0, right: 0}, pitch: 60, zoom: Math.min(map.getZoom(), 16.5), duration: 900});
   }
   navUpdate(); renderPrompts();
@@ -1415,7 +1437,7 @@ function renderTour() {
 $('#tour .nx').addEventListener('click', () => tourGo(1));
 $('#tour .bk').addEventListener('click', () => tourGo(-1));
 $('#tour .sk').addEventListener('click', endTour);
-addEventListener('resize', () => { if (!$('#tour').hidden) renderTour(); });
+addEventListener('resize', () => { if (!$('#tour').hidden) renderTour(); refreshPad(); });
 
 renderIndex();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
