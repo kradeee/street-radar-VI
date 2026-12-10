@@ -4,4 +4,4 @@ Mappa della città in stile GTA: vista 3D inclinata con edifici estrusi, blip pe
 
 Online: https://kradeee.github.io/street-radar-VI/ (installabile: Aggiungi a schermata Home)
 
-Dati: © OpenStreetMap contributors (Overpass API), tile OpenFreeMap / OpenMapTiles, percorsi OSRM, ricerca Nominatim.
+Dati: © OpenStreetMap contributors (Overpass API), tile OpenFreeMap / OpenMapTiles, percorsi OSRM (routing.openstreetmap.de di FOSSGIS, auto e a piedi), ricerca Nominatim.
