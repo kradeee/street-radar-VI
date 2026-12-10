@@ -379,7 +379,7 @@ const SECTIONS = [
   {id: 'shop', name: 'Negozi', cats: ['tab']}
 ];
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const RADIUS_KM = 100; // raggio per ricerca e categorie dell'indice
+const RADIUS_KM = 50; // raggio per ricerca e categorie dell'indice
 const START = {center: [12.4823, 41.8960], zoom: 15.6, pitch: 60, bearing: -24}; // Roma, finché non arriva il GPS
 const EMPTY = {type: 'FeatureCollection', features: []};
 const baseStyle = JSON.parse($('#mapstyle').textContent);
@@ -558,35 +558,42 @@ async function scan() {
   if (again) { again = false; scan(); }
 }
 let scanT;
-map.on('moveend', () => { clearTimeout(scanT); clearTimeout(firstScanT); scanT = setTimeout(scan, 500); });
+map.on('moveend', () => { if (drive && !paused) return; clearTimeout(scanT); clearTimeout(firstScanT); scanT = setTimeout(scan, 500); });
 let firstScanT = null;
 
-/* ---------- Ricerca ad ampio raggio (100 km) ---------- */
+/* ---------- Ricerca ad ampio raggio (50 km) ---------- */
 const SEL = {tab: '["shop"="tobacco"]', bank: '["amenity"="bank"]', atm: '["amenity"="atm"]', fuel: '["amenity"="fuel"]', ev: '["amenity"="charging_station"]', food: '["amenity"="fast_food"]'};
 const VOW = {a: '[aàáâ]', e: '[eèéê]', i: '[iìíî]', o: '[oòóô]', u: '[uùúû]'};
 function looseRe(w) { return [...norm(w)].map(c => VOW[c] || (/[a-z0-9]/.test(c) ? c : '.')).join(''); }
 const wideDone = new Set();
 let wideReq = 0, wideT;
-async function fetchWide(cats, term) {
+async function fetchWide(cats, term, km) {
   const c = idx.ref || ref();
-  const key = cats.join(',') + '|' + term + '|' + c[1].toFixed(1) + ',' + c[0].toFixed(1);
+  const key = cats.join(',') + '|' + term + '|' + km + '|' + c[1].toFixed(2) + ',' + c[0].toFixed(2);
   if (wideDone.has(key)) return;
-  const around = `(around:${RADIUS_KM * 1000},${c[1].toFixed(5)},${c[0].toFixed(5)})`;
-  let body = '';
-  for (const k of cats) {
-    if (term) { const re = looseRe(term); for (const t of ['name', 'brand', 'operator', 'addr:street']) body += `nwr${SEL[k]}["${t}"~"${re}",i]${around};`; }
-    else body += `nwr${SEL[k]}${around};`;
-  }
-  const j = await overpass(`[out:json][timeout:60];(${body});out center tags;`, 70000);
+  const around = `(around:${km * 1000},${c[1].toFixed(5)},${c[0].toFixed(5)})`;
+  // prima prendo la categoria nel raggio, poi filtro per nome: molto più leggero per il server
+  let q = '(' + cats.map(k => `nwr${SEL[k]}${around};`).join('') + ')->.a;';
+  if (term) { const re = looseRe(term); q += '(' + ['name', 'brand', 'operator', 'addr:street'].map(t => `nwr.a["${t}"~"${re}",i];`).join('') + ');'; }
+  else q += '.a;';
+  const j = await overpass(`[out:json][timeout:40];${q}out center tags;`, 45000);
   ingest(j.elements || []);
   wideDone.add(key);
 }
 function wide(cats, term) {
   const id = ++wideReq;
-  idx.wide = 'loading'; renderIndex();
-  fetchWide(cats, term)
-    .then(() => { if (id !== wideReq) return; idx.wide = ''; if (idx.open) { if (idx.level === 'place') { buildPlaces(true); applyFilter(); } renderIndex(); } })
-    .catch(() => { if (id !== wideReq) return; idx.wide = 'error'; if (idx.open) renderIndex(); });
+  idx.wide = 'loading'; idx.wideKm = RADIUS_KM; renderIndex();
+  const done = () => { if (id !== wideReq) return; if (idx.open) { if (idx.level === 'place') { buildPlaces(true); applyFilter(); } renderIndex(); } };
+  fetchWide(cats, term, RADIUS_KM)
+    .then(() => { if (id !== wideReq) return; idx.wide = ''; done(); })
+    .catch(() => {
+      // il raggio pieno non passa: provo almeno i dintorni
+      if (id !== wideReq) return;
+      idx.wideKm = 15; renderIndex();
+      return fetchWide(cats, term, 15)
+        .then(() => { if (id !== wideReq) return; idx.wide = 'partial'; done(); })
+        .catch(() => { if (id !== wideReq) return; idx.wide = 'error'; done(); });
+    });
 }
 function serverTerm() {
   // le parole che sono il nome di una categoria (es. "bancomat") filtrano solo in locale
@@ -648,7 +655,7 @@ function renderIndex() {
   if (idx.level === 'place') {
     $('#ptitle').textContent = idx.cat ? CATS[idx.cat].label : 'Risultati';
     $('#pcount').textContent = idx.list.length ? `${idx.p + 1} / ${idx.list.length}` : '';
-    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>Cerco entro ${RADIUS_KM} km…</p>` : idx.wide === 'error' ? '<p class="empty">Server dei dati occupato: per ora vedi solo i posti vicini. Riprova tra poco.</p>' : '';
+    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>Cerco entro ${idx.wideKm || RADIUS_KM} km…</p>` : idx.wide === 'partial' ? '<p class="empty">Server lento: per ora vedi i posti entro 15 km.</p>' : idx.wide === 'error' ? '<p class="empty">Server dei dati occupato: per ora vedi solo i posti vicini. Riprova tra poco.</p>' : '';
     list.innerHTML = note + (idx.list.length ? idx.list.map((x, i) => {
       const p = x.f.properties;
       const sub = idx.cat ? (p.addr || p.brand || CATS[p.cat].label) : [CATS[p.cat].label, p.addr || p.brand].filter(Boolean).join(' · ');
@@ -794,48 +801,102 @@ const arrow = '<svg viewBox="0 0 40 40"><path d="M20 4 L33 34 L20 27 L7 34 Z" fi
 function meEl(size) { const d = document.createElement('div'); d.className = 'me'; d.innerHTML = arrow; if (size) d.style.width = d.style.height = size + 'px'; return d; }
 const meMain = new maplibregl.Marker({element: meEl(), rotationAlignment: 'map', pitchAlignment: 'map'});
 const meMini = new maplibregl.Marker({element: meEl(22), rotationAlignment: 'map'});
-let me = null, watchId = null, firstFix = true, heading = null, speed = 0, lastT = 0;
-let drive = false, paused = false, sim = null;
+let me = null, watchId = null, firstFix = true, heading = null, speed = 0, lastT = 0, compassAt = 0;
+let drive = false, paused = false, sim = null, driveScan = null;
 
-function onFix(lon, lat, h, v) {
+/* Animazione: tra un dato GPS e il successivo la freccia scivola invece di saltare,
+   e in guida la camera la segue fotogramma per fotogramma. */
+const anim = {pos: null, from: null, to: null, t0: 0, dur: 1000, head: 0, hFrom: 0, hTo: 0, ht0: 0, raf: 0};
+let camHold = 0, camZoom = 17.5, lastTrim = 0;
+function lerpAngle(a, b, k) { const d = ((b - a + 540) % 360) - 180; return (a + d * k + 360) % 360; }
+function kick() { if (!anim.raf) anim.raf = requestAnimationFrame(frame); }
+function setPos(p, dur) {
+  anim.from = anim.pos ? anim.pos.slice() : p.slice();
+  anim.to = p.slice(); anim.t0 = performance.now(); anim.dur = Math.max(dur, 1);
+  if (!anim.pos) anim.pos = p.slice();
+  kick();
+}
+function setHeading(h) {
+  if (h == null || isNaN(h)) return;
+  anim.hFrom = anim.head; anim.hTo = h; anim.ht0 = performance.now();
+  kick();
+}
+function camTargetZoom() { const kmh = speed * 3.6; return 18 - Math.min(Math.max((kmh - 30) / 40, 0), 1.6); }
+function camEnter() {
+  if (!anim.pos) return;
+  const H = map.getContainer().clientHeight;
+  camZoom = camTargetZoom();
+  map.easeTo({center: anim.pos, bearing: anim.head, pitch: 68, zoom: camZoom,
+    padding: {top: Math.round(H * 0.42), bottom: 0, left: 0, right: 0}, duration: 900});
+  camHold = performance.now() + 950;
+  kick();
+}
+function frame(now) {
+  anim.raf = 0;
+  if (!anim.to) return;
+  const k = Math.min((now - anim.t0) / anim.dur, 1);
+  const hk = Math.min((now - anim.ht0) / 450, 1);
+  anim.pos = [anim.from[0] + (anim.to[0] - anim.from[0]) * k, anim.from[1] + (anim.to[1] - anim.from[1]) * k];
+  anim.head = lerpAngle(anim.hFrom, anim.hTo, hk);
+  meMain.setLngLat(anim.pos).setRotation(anim.head);
+  meMini.setLngLat(anim.pos).setRotation(anim.head);
+  let cam = false;
+  if (drive && !paused) {
+    if (now >= camHold) {
+      camZoom += (camTargetZoom() - camZoom) * 0.04;
+      map.jumpTo({center: anim.pos, bearing: anim.head, zoom: camZoom});
+      cam = Math.abs(camTargetZoom() - camZoom) > 0.01;
+    } else cam = true;
+  }
+  if (now - lastTrim > 200) { lastTrim = now; trimRoute(anim.pos); }
+  if (k < 1 || hk < 1 || cam) anim.raf = requestAnimationFrame(frame);
+  else trimRoute(anim.pos);
+}
+
+function onFix(lon, lat, h, v, acc) {
   const now = Date.now(), prev = me;
-  me = [lon, lat];
+  if (prev && !sim && acc && acc > 60) return; // dato troppo impreciso: lo scarto
+  let p = [lon, lat];
+  if (prev && !sim && acc) { // piccolo filtro contro i saltelli del GPS (soprattutto a piedi)
+    const k = Math.min(1, Math.max(0.35, 12 / acc));
+    p = [prev[0] + (lon - prev[0]) * k, prev[1] + (lat - prev[1]) * k];
+  }
+  me = p;
   if (v != null && !isNaN(v)) speed = v;
   else if (prev && lastT) speed = dist(prev, me) / Math.max((now - lastT) / 1000, 0.5);
+  const walking = speed <= 2.5;
+  if (!walking && h != null && !isNaN(h)) heading = h;
+  else if (prev && speed > 0.7 && dist(prev, me) > 3 && !(walking && now - compassAt < 3000)) heading = bearingTo(prev, me);
+  const dur = prev ? Math.min(Math.max(now - lastT, 300), 1600) : 1;
   lastT = now;
-  if (h != null && !isNaN(h) && speed > 1) heading = h;
-  else if (prev && speed > 1 && dist(prev, me) > 5) heading = bearingTo(prev, me);
-  meMain.setLngLat(me).addTo(map); meMini.setLngLat(me).addTo(mini);
-  if (heading != null) { meMain.setRotation(heading); meMini.setRotation(heading); }
-  $('#kmh').textContent = Math.round(speed * 3.6);
   if (firstFix) {
     firstFix = false; status('');
-    if (!drive) map.flyTo({center: me, zoom: 16, pitch: 60, duration: 2200});
+    anim.pos = null; setPos(me, 1);
+    meMain.setLngLat(me).addTo(map); meMini.setLngLat(me).addTo(mini);
+    if (heading != null) { anim.head = heading; setHeading(heading); }
+    if (drive) camEnter(); else map.flyTo({center: me, zoom: 16, pitch: 60, duration: 2200});
     if (wp) route();
     if (idx.open && !SECTIONS[idx.s].cats) renderIndex();
+  } else {
+    setPos(me, sim ? 1000 : dur);
+    if (heading != null) setHeading(heading);
   }
-  if (drive && !paused) follow(sim ? 950 : 1000); else syncMini();
+  $('#kmh').textContent = Math.round(speed * 3.6);
+  syncMini();
   navUpdate();
 }
 function locate() {
-  if (me) { if (drive) { paused = false; follow(800); } else map.flyTo({center: me, zoom: Math.max(map.getZoom(), 16), duration: 1500}); return; }
+  if (me) { if (drive) { paused = false; camEnter(); } else map.flyTo({center: anim.pos || me, zoom: Math.max(map.getZoom(), 16), duration: 1500}); return; }
   if (!navigator.geolocation) { status('Questo browser non dà la posizione'); return; }
   if (watchId !== null) return;
   status('Cerco la tua posizione…', true);
   watchId = navigator.geolocation.watchPosition(p => {
     if (sim) return;
-    onFix(p.coords.longitude, p.coords.latitude, p.coords.heading, p.coords.speed);
-  }, () => { watchId = null; status('Posizione non disponibile: esplora pure a mano'); if (!scanned.length) { clearTimeout(firstScanT); scan(); } }, {enableHighAccuracy: true, maximumAge: 2000});
+    onFix(p.coords.longitude, p.coords.latitude, p.coords.heading, p.coords.speed, p.coords.accuracy);
+  }, () => { watchId = null; status('Posizione non disponibile: esplora pure a mano'); if (!scanned.length) { clearTimeout(firstScanT); scan(); } }, {enableHighAccuracy: true, maximumAge: 1000});
 }
 
 /* ---------- Modalità guida ---------- */
-function follow(dur) {
-  if (!me) return;
-  const H = map.getContainer().clientHeight, kmh = speed * 3.6;
-  const z = 18 - Math.min(Math.max((kmh - 30) / 40, 0), 1.6);
-  map.easeTo({center: me, bearing: heading ?? map.getBearing(), pitch: 68, zoom: z,
-    padding: {top: Math.round(H * 0.42), bottom: 0, left: 0, right: 0}, duration: dur, easing: t => t});
-}
 function setDrive(on) {
   drive = on; paused = false;
   if (on && idx.open) closeIndex();
@@ -843,10 +904,12 @@ function setDrive(on) {
   document.body.classList.toggle('drive', on);
   document.body.classList.remove('more');
   keepAwake(on);
+  clearInterval(driveScan);
   if (on) {
     mini.resize(); syncMini();
     compass();
-    if (me) follow(1200); else { locate(); status('Modalità guida: aspetto il GPS…', true); }
+    driveScan = setInterval(scan, 4000); // in guida la mappa si muove di continuo: carico i posti a intervalli
+    if (me) camEnter(); else { locate(); status('Modalità guida: aspetto il GPS…', true); }
   } else {
     stopSim();
     map.easeTo({padding: {top: 0, bottom: 0, left: 0, right: 0}, pitch: 60, zoom: Math.min(map.getZoom(), 16.5), duration: 900});
@@ -862,11 +925,11 @@ async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && drive) keepAwake(true); });
 function recenter() {
-  if (drive) { paused = false; status(''); follow(800); renderPrompts(); }
+  if (drive) { paused = false; status(''); camEnter(); renderPrompts(); }
   else locate();
 }
 function unhook(e) {
-  if (drive && !paused && e.originalEvent) { paused = true; status('Camera libera: usa Ricentra per riagganciarla'); }
+  if (drive && !paused && e.originalEvent) { paused = true; status('Camera libera: usa Ricentra per riagganciarla'); renderPrompts(); }
 }
 map.on('dragstart', unhook);
 map.on('rotatestart', unhook);
@@ -879,11 +942,11 @@ function compass() {
     const h = e => {
       let c = e.webkitCompassHeading;
       if ((c == null || isNaN(c)) && e.absolute && e.alpha != null) c = 360 - e.alpha;
-      if (c == null || isNaN(c) || speed > 1.5 || sim) return;
-      heading = c;
-      const now = Date.now(); if (now - lastRot < 250) return; lastRot = now;
-      meMain.setRotation(c); meMini.setRotation(c);
-      if (drive && !paused && me) map.rotateTo(c, {duration: 250});
+      if (c == null || isNaN(c) || speed > 2.5 || sim) return; // a piedi o da fermo comanda la bussola, in auto il GPS
+      const now = Date.now(); if (now - lastRot < 120) return; lastRot = now;
+      if (heading != null && Math.abs(((c - heading + 540) % 360) - 180) < 3) return; // ignoro il tremolio
+      heading = c; compassAt = now;
+      setHeading(c);
     };
     addEventListener('deviceorientationabsolute', h);
     addEventListener('deviceorientation', h);
@@ -893,16 +956,48 @@ function compass() {
 }
 
 /* ---------- Destinazione, percorso, indicazioni ---------- */
-let wp = null, routeData = null, steps = [], stepIdx = 0, routing = false, lastRouteT = 0;
+let wp = null, routeData = null, steps = [], stepIdx = 0, routing = false, lastRouteT = 0, trimSeg = 0;
 const wpDiv = document.createElement('div'); wpDiv.className = 'wp'; wpDiv.title = 'Clic per togliere la destinazione';
 wpDiv.innerHTML = '<svg viewBox="0 0 30 40"><path d="M15 39 C15 39 3 23 3 14 A12 12 0 0 1 27 14 C27 23 15 39 15 39Z" fill="#f07bff" stroke="#1d0623" stroke-width="2.5"/><circle cx="15" cy="14" r="4.5" fill="#1d0623"/></svg>';
 const wpMarker = new maplibregl.Marker({element: wpDiv, anchor: 'bottom'});
 wpDiv.addEventListener('click', e => { e.stopPropagation(); clearWaypoint(); });
 
+function showRoute(d) { for (const m of [map, mini]) { const s = m.getSource && m.getSource('route'); if (s) s.setData(d || EMPTY); } }
 function setRoute(d) {
-  routeData = d;
-  for (const m of [map, mini]) { const s = m.getSource && m.getSource('route'); if (s) s.setData(d || EMPTY); }
+  routeData = d; trimSeg = 0;
+  showRoute(d);
+  if (d && anim.pos) trimRoute(anim.pos);
   renderPrompts();
+}
+/* punto del percorso più vicino a p (cerco prima vicino all'ultimo tratto, poi ovunque) */
+function nearestOnRoute(p) {
+  const c = routeData.geometry.coordinates, kx = Math.cos(rad(p[1]));
+  const near = (a, b) => {
+    const ax = (b[0] - a[0]) * kx, ay = b[1] - a[1], px = (p[0] - a[0]) * kx, py = p[1] - a[1];
+    const L = ax * ax + ay * ay, t = L ? Math.max(0, Math.min(1, (px * ax + py * ay) / L)) : 0;
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  const look = (i0, i1) => {
+    let best = null;
+    for (let i = Math.max(0, i0); i < Math.min(c.length - 1, i1); i++) {
+      const q = near(c[i], c[i + 1]), d = dist(p, q);
+      if (!best || d < best.d) best = {seg: i, pt: q, d};
+    }
+    return best;
+  };
+  let r = look(trimSeg - 3, trimSeg + 300);
+  if (!r || r.d > 40) { const all = look(0, c.length); if (all && (!r || all.d < r.d)) r = all; }
+  return r;
+}
+/* la linea rosa si "consuma" mentre avanzi: resta solo il tratto davanti a te */
+function trimRoute(p) {
+  if (!routeData || !p) return;
+  const r = nearestOnRoute(p);
+  if (!r || r.d > 60) return; // fuori percorso: lascio la linea intera finché non ricalcolo
+  trimSeg = r.seg;
+  const rest = routeData.geometry.coordinates.slice(r.seg + 1);
+  const coords = r.d < 25 ? [p, r.pt, ...rest] : [r.pt, ...rest];
+  showRoute({type: 'Feature', geometry: {type: 'LineString', coordinates: coords}, properties: {}});
 }
 function clearWaypoint(msg) {
   stopSim();
@@ -1044,7 +1139,7 @@ map.on('touchstart', e => {
 });
 for (const ev of ['touchend', 'touchcancel', 'movestart']) map.on(ev, () => clearTimeout(lp));
 
-function syncMini() { if (!drive) return; mini.jumpTo({center: me || map.getCenter(), bearing: map.getBearing(), zoom: Math.max(map.getZoom() - 2.2, 11)}); }
+function syncMini() { if (!drive) return; mini.jumpTo({center: anim.pos || me || map.getCenter(), bearing: map.getBearing(), zoom: Math.max(map.getZoom() - 2.2, 11)}); }
 map.on('move', syncMini);
 
 /* ---------- Tastiera ---------- */
@@ -1112,8 +1207,8 @@ const TOUR = [
   {t: 'Benvenuto in Street Radar', target: null,
     b: 'La tua città come la mappa di un open world: edifici in 3D, i posti utili segnati con i blip, il percorso in rosa. Ti mostro come funziona in sei passi.'},
   {t: "L'indice", target: '#rail', mt: '#pIndex',
-    mb: 'Tocca Indice nella barra in basso: in cima al pannello trovi le sezioni (Personale, Soldi, Veicoli, Cibo e bevande, Negozi). Scegli una categoria e ottieni i posti dal più vicino entro 100 km, ognuno con la sua scheda. C\'è anche la barra per cercare per nome, marca o via.',
-    b: 'Sul bordo sinistro ci sono le sezioni: Personale, Soldi, Veicoli, Cibo e bevande, Negozi. Apri una sezione, scegli una categoria e ottieni l\'elenco dei posti dal più vicino, con la scheda di ognuno. In ogni sezione c\'è anche una barra per cercare per nome, marca o via entro 100 km, per esempio «McDonald» in Cibo e bevande. Sulla mappa restano solo quei blip. Da tastiera: <kbd>I</kbd> apre l\'indice, le frecce scorrono, <kbd>Invio</kbd> sceglie.'},
+    mb: 'Tocca Indice nella barra in basso: in cima al pannello trovi le sezioni (Personale, Soldi, Veicoli, Cibo e bevande, Negozi). Scegli una categoria e ottieni i posti dal più vicino entro 50 km, ognuno con la sua scheda. C\'è anche la barra per cercare per nome, marca o via.',
+    b: 'Sul bordo sinistro ci sono le sezioni: Personale, Soldi, Veicoli, Cibo e bevande, Negozi. Apri una sezione, scegli una categoria e ottieni l\'elenco dei posti dal più vicino, con la scheda di ognuno. In ogni sezione c\'è anche una barra per cercare per nome, marca o via entro 50 km, per esempio «McDonald» in Cibo e bevande. Sulla mappa restano solo quei blip. Da tastiera: <kbd>I</kbd> apre l\'indice, le frecce scorrono, <kbd>Invio</kbd> sceglie.'},
   {t: 'Muoversi sulla mappa', target: null,
     mb: 'Un dito per spostarti, due dita per zoom e rotazione, due dita trascinate su o giù per inclinare la vista.',
     b: 'Trascina per spostarti, rotella o pizzico per lo zoom, tasto destro trascinato o due dita per ruotare e inclinare. Da tastiera: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> per muoverti, <kbd>Q</kbd> <kbd>E</kbd> per ruotare, <kbd>R</kbd> <kbd>F</kbd> per inclinare.'},
