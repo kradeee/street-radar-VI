@@ -63,6 +63,7 @@ button{cursor:pointer;touch-action:manipulation}
 .row .n{font-weight:800;font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
 .row .ch{color:var(--dim);font-size:18px}
 .empty{color:var(--dim);font-size:14px;padding:10px}
+.empty .retry{margin-left:6px;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.08);font-weight:700}
 .empty.load{display:flex;align-items:center;gap:10px;color:var(--ink);font-weight:600}
 .empty.load i{width:14px;height:14px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:var(--sun);animation:sp .8s linear infinite;flex:none}
 
@@ -524,7 +525,8 @@ async function overpassRun(q, ms) {
     finally { clearTimeout(t); }
   }
   console.warn('Overpass non disponibile:', fails.join(' | '));
-  throw new Error('server occupati');
+  const e = new Error(fails.every(f => / HTTP 400$/.test(f)) ? 'richiesta non valida' : fails.some(f => /timeout| HTTP 50[34]$/.test(f)) ? 'server lento' : 'server occupati');
+  throw e;
 }
 function overpass(q, ms) {
   const run = opChain.then(() => overpassRun(q, ms || 30000));
@@ -574,14 +576,17 @@ async function fetchWide(cats, term, km) {
   if (wideDone.has(key)) return;
   const around = `(around:${km * 1000},${c[1].toFixed(5)},${c[0].toFixed(5)})`;
   // prima prendo la categoria nel raggio, poi filtro per nome: molto più leggero per il server
-  let q = '(' + cats.map(k => `nwr${SEL[k]}${around};`).join('') + ')->.a;';
-  if (term) { const re = looseRe(term); q += '(' + ['name', 'brand', 'operator', 'addr:street'].map(t => `nwr.a["${t}"~"${re}",i];`).join('') + ');'; }
-  else q += '.a;';
+  const all = '(' + cats.map(k => `nwr${SEL[k]}${around};`).join('') + ')';
+  let q;
+  if (term) { const re = looseRe(term); q = all + '->.a;(' + ['name', 'brand', 'operator', 'addr:street'].map(t => `nwr.a["${t}"~"${re}",i];`).join('') + ');'; }
+  else q = all + ';';
   const j = await overpass(`[out:json][timeout:40];${q}out center tags;`, 45000);
   ingest(j.elements || []);
   wideDone.add(key);
 }
+let lastWide = null;
 function wide(cats, term) {
+  lastWide = [cats, term];
   const id = ++wideReq;
   idx.wide = 'loading'; idx.wideKm = RADIUS_KM; renderIndex();
   const done = () => { if (id !== wideReq) return; if (idx.open) { if (idx.level === 'place') { buildPlaces(true); applyFilter(); } renderIndex(); } };
@@ -593,7 +598,7 @@ function wide(cats, term) {
       idx.wideKm = 15; renderIndex();
       return fetchWide(cats, term, 15)
         .then(() => { if (id !== wideReq) return; idx.wide = 'partial'; done(); })
-        .catch(() => { if (id !== wideReq) return; idx.wide = 'error'; done(); });
+        .catch(err => { if (id !== wideReq) return; idx.wide = 'error'; idx.wideErr = err.message; done(); });
     });
 }
 function serverTerm() {
@@ -656,7 +661,7 @@ function renderIndex() {
   if (idx.level === 'place') {
     $('#ptitle').textContent = idx.cat ? CATS[idx.cat].label : 'Risultati';
     $('#pcount').textContent = idx.list.length ? `${idx.p + 1} / ${idx.list.length}` : '';
-    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>Cerco entro ${idx.wideKm || RADIUS_KM} km…</p>` : idx.wide === 'partial' ? '<p class="empty">Server lento: per ora vedi i posti entro 15 km.</p>' : idx.wide === 'error' ? '<p class="empty">Server dei dati occupato: per ora vedi solo i posti vicini. Riprova tra poco.</p>' : '';
+    const note = idx.wide === 'loading' ? `<p class="empty load"><i></i>Cerco entro ${idx.wideKm || RADIUS_KM} km…</p>` : idx.wide === 'partial' ? '<p class="empty">Server lento: per ora vedi i posti entro 15 km.</p>' : idx.wide === 'error' ? `<p class="empty">Il server dei posti non risponde (${esc(idx.wideErr || 'occupato')}): per ora vedi solo i posti vicini. <button type="button" class="retry">Riprova</button></p>` : '';
     list.innerHTML = note + (idx.list.length ? idx.list.map((x, i) => {
       const p = x.f.properties;
       const sub = idx.cat ? (p.addr || p.brand || CATS[p.cat].label) : [CATS[p.cat].label, p.addr || p.brand].filter(Boolean).join(' · ');
@@ -751,6 +756,7 @@ $('#rail').addEventListener('click', e => {
   hideCard(); openIndex(i);
 });
 $('#list').addEventListener('click', e => {
+  if (e.target.closest('.retry')) { if (lastWide) wide(lastWide[0], lastWide[1]); return; }
   const b = e.target.closest('.row'); if (!b) return;
   const i = +b.dataset.i;
   if (idx.level === 'place') selectPlace(i); else enterCat(i);
