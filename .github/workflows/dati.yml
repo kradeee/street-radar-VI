@@ -35,8 +35,17 @@ jobs:
           sudo apt-get install -y -q osmium-tool
           pip install -q osmium
 
-      - name: Scarico OpenStreetMap per l'Italia (Geofabrik)
-        run: curl -sSfL --retry 3 -o italy.osm.pbf https://download.geofabrik.de/europe/italy-latest.osm.pbf
+      - name: Scarico OpenStreetMap per l'Italia
+        # prima il mirror di OpenStreetMap Francia (veloce dai server GitHub), poi Geofabrik;
+        # se la velocità crolla sotto 1 MB/s per un minuto, abbandono e passo alla fonte successiva
+        run: |
+          for u in https://download.openstreetmap.fr/extracts/europe/italy-latest.osm.pbf \
+                   https://download.geofabrik.de/europe/italy-latest.osm.pbf; do
+            echo "Provo $u"
+            if curl -sSfL --retry 2 --speed-limit 1000000 --speed-time 60 -o italy.osm.pbf \
+                 -w "scaricati %{size_download} byte a %{speed_download} byte/s\n" "$u"; then exit 0; fi
+          done
+          echo "Nessuna fonte disponibile"; exit 1
 
       - name: Tengo solo tabacchi, banche, bancomat, distributori, colonnine e fast food
         run: osmium tags-filter italy.osm.pbf nw/shop=tobacco nw/amenity=bank,atm,fuel,charging_station,fast_food -o posti.osm.pbf --overwrite
