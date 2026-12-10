@@ -4,146 +4,216 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Street Radar</title>
+<meta name="theme-color" content="#0b0d16">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <style>
-:root{--ink:#f4f1ff;--panel:rgba(10,12,22,.82);--line:rgba(255,255,255,.12);--pink:#ff5fa2;--sun:#ffb35c;--route:#f07bff}
+:root{--ink:#f4f1ff;--dim:rgba(244,241,255,.62);--panel:rgba(9,10,18,.86);--line:rgba(255,255,255,.12);--pink:#ff4fa0;--sun:#ffb35c;--route:#f07bff;--rail:64px}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:#0b0d16;color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+html,body{margin:0;height:100%;background:#0b0d16;color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
 #map{position:absolute;inset:0}
 button,input{font:inherit;color:inherit}
-.panel{background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--sun);outline-offset:2px}
+.hd{font-family:Oswald,Impact,sans-serif;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
 
-/* Titolo + ricerca */
-#top{position:absolute;top:16px;left:16px;width:min(360px,calc(100vw - 32px));z-index:3;display:grid;gap:10px}
-#top h1{margin:0;font:700 italic 34px/1 Oswald,Impact,sans-serif;letter-spacing:.02em;background:linear-gradient(90deg,var(--pink),var(--sun));-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 rgba(0,0,0,.6))}
-#search{display:flex;padding:4px}
+/* Intestazione in alto a sinistra: ora + titolo sezione */
+#head{position:absolute;top:18px;left:calc(var(--rail) + 22px);z-index:4;pointer-events:none;text-shadow:0 2px 8px rgba(0,0,0,.7)}
+#clock{font:600 13px Inter,sans-serif;color:var(--dim);font-variant-numeric:tabular-nums}
+#title{margin:0;font-size:34px;line-height:1.05}
+#title.brand{font-style:italic;background:linear-gradient(90deg,var(--pink),var(--sun));-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none;filter:drop-shadow(0 2px 0 rgba(0,0,0,.6))}
+
+/* Colonna dell'indice lungo il bordo sinistro */
+#rail{position:absolute;left:0;top:0;bottom:0;width:var(--rail);z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:linear-gradient(90deg,rgba(6,7,13,.92),rgba(6,7,13,.55))}
+#rail button{width:46px;height:46px;border:0;border-radius:12px;background:none;display:grid;place-items:center;color:var(--dim);position:relative}
+#rail button svg{width:24px;height:24px}
+#rail button:hover{color:var(--ink);background:rgba(255,255,255,.06)}
+#rail button.on{color:#14070f;background:linear-gradient(135deg,var(--pink),var(--sun))}
+#rail button.cur::before{content:"";position:absolute;left:-9px;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--pink)}
+
+/* Pannello categorie / luoghi */
+#panel{position:absolute;left:var(--rail);top:84px;bottom:96px;width:330px;z-index:4;display:flex;flex-direction:column;padding:6px 10px 10px 14px;background:linear-gradient(90deg,rgba(9,10,18,.9),rgba(9,10,18,.72));border-right:1px solid var(--line)}
+#panel[hidden],#card[hidden]{display:none}
+.ph{display:flex;align-items:center;gap:8px;min-height:40px;margin-bottom:4px}
+.ph b{flex:1;font-size:15px}
+.ph span{color:var(--dim);font-weight:600;font-size:13px;font-variant-numeric:tabular-nums}
+.ph button{border:0;background:none;color:var(--dim);width:36px;height:36px;border-radius:8px;font-size:20px;line-height:1}
+.ph button:hover{color:var(--ink);background:rgba(255,255,255,.06)}
+#list{overflow-y:auto;flex:1;display:grid;align-content:start;gap:2px;scrollbar-width:thin}
+.row{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:6px 10px;border:0;border-radius:8px;background:none;text-align:left;border-left:3px solid transparent}
+.row:hover{background:rgba(255,255,255,.05)}
+.row.sel{background:rgba(255,79,160,.16);border-left-color:var(--pink)}
+.row img{width:28px;height:28px;flex:none}
+.row .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.row .t small{display:block;font-weight:400;color:var(--dim);font-size:12.5px;overflow:hidden;text-overflow:ellipsis}
+.row .n{font-weight:800;font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
+.row .ch{color:var(--dim);font-size:18px}
+.empty{color:var(--dim);font-size:14px;padding:10px}
+
+/* Scheda del luogo */
+#card{position:absolute;left:calc(var(--rail) + 14px);top:96px;width:320px;z-index:4;padding:16px;background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.55)}
+body.idx #card{left:calc(var(--rail) + 346px)}
+#card .tag{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--c)}
+#card .tag img{width:22px;height:22px}
+#card h3{margin:8px 0 2px;font-size:22px;line-height:1.15;text-transform:none;letter-spacing:0}
+#card p{margin:0;color:var(--dim);font-size:13.5px}
+#card p:empty{display:none}
+#card .dist{margin-top:8px;font-weight:700;color:var(--ink)}
+#card .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#card .acts button,#card .acts a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:800;font-size:13px;display:inline-flex;align-items:center;text-decoration:none}
+#card .acts button{border:0;background:var(--route);color:#1d0623}
+#card .acts a{border:1px solid var(--line);color:var(--ink)}
+#card .x{position:absolute;top:8px;right:8px;border:0;background:none;color:var(--dim);width:34px;height:34px;font-size:20px}
+
+/* Comandi in basso a destra */
+#prompts{position:absolute;right:16px;bottom:18px;left:calc(var(--rail) + 16px);z-index:5;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px 14px;pointer-events:none}
+#prompts button{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 4px 0 2px;border:0;background:none;font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:.04em;text-shadow:0 1px 6px rgba(0,0,0,.9)}
+#prompts button[hidden]{display:none}
+#prompts button:hover span{color:var(--sun)}
+#prompts kbd{min-width:28px;height:28px;padding:0 6px;display:inline-grid;place-items:center;border-radius:7px;background:rgba(255,255,255,.92);color:#0b0d16;font:800 12px Inter,sans-serif;box-shadow:0 2px 0 rgba(0,0,0,.5)}
+@media (hover:none){#prompts kbd{display:none}#prompts button{padding:0 12px;border-radius:20px;background:var(--panel);border:1px solid var(--line);text-shadow:none;font-size:12px}}
+
+/* Cursore centrale */
+#reticle{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border:2.5px solid rgba(255,255,255,.9);border-radius:50%;z-index:2;pointer-events:none;box-shadow:0 0 0 2px rgba(0,0,0,.35),inset 0 0 0 2px rgba(0,0,0,.25)}
+#reticle::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#fff}
+
+/* Cerca */
+#searchbar{position:absolute;top:18px;left:50%;transform:translateX(-50%);width:min(440px,calc(100vw - var(--rail) - 32px));margin-left:calc(var(--rail) / 2);z-index:6;display:flex;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.55)}
+#searchbar[hidden]{display:none}
 #q{flex:1;min-width:0;background:none;border:0;padding:10px 12px;font-size:16px;outline:none}
-#search button{border:0;border-radius:10px;background:linear-gradient(90deg,var(--pink),var(--sun));color:#1a0a14;font-weight:800;padding:0 16px;cursor:pointer;min-height:44px}
+#searchbar button{border:0;border-radius:10px;background:linear-gradient(90deg,var(--pink),var(--sun));color:#1a0a14;font-weight:800;padding:0 16px;min-height:44px}
 
-/* Legenda */
-#legend{position:absolute;top:16px;right:16px;width:250px;padding:14px;z-index:3}
-#legend h2{margin:0 0 10px;font:700 18px/1 Oswald,sans-serif;letter-spacing:.06em;text-transform:uppercase}
-.cat{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:6px 8px;border:0;border-radius:10px;background:none;cursor:pointer;text-align:left}
-.cat:hover{background:rgba(255,255,255,.06)}
-.cat img{width:30px;height:30px;flex:none}
-.cat .n{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums;opacity:.85}
-.cat[aria-pressed=false]{opacity:.38}
-.cat[aria-pressed=false] img{filter:grayscale(1)}
-.keys{margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;opacity:.75}
-.keys kbd{display:inline-block;min-width:18px;padding:0 4px;border:1px solid var(--line);border-radius:4px;text-align:center;font:600 11px/16px Inter,sans-serif}
-
-/* Radar */
-#radar{position:absolute;left:18px;bottom:28px;width:190px;height:190px;border-radius:50%;overflow:hidden;z-index:3;border:4px solid #0a0c14;box-shadow:0 0 0 2px rgba(255,95,162,.55),0 12px 40px rgba(0,0,0,.6)}
+/* Guida: radar, tachimetro, indicazioni */
+#radar{position:absolute;left:18px;bottom:24px;width:190px;height:190px;border-radius:50%;overflow:hidden;z-index:3;border:4px solid #0a0c14;box-shadow:0 0 0 2px rgba(255,79,160,.55),0 12px 40px rgba(0,0,0,.6);visibility:hidden}
 #mini{position:absolute;inset:0}
 #radar::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 30px rgba(0,0,0,.7);pointer-events:none}
-
-/* Pulsanti */
-#tools{position:absolute;right:16px;bottom:34px;display:grid;gap:8px;z-index:3}
-#tools button{width:48px;height:48px;display:grid;place-items:center;cursor:pointer;padding:0}
-#tools svg{width:24px;height:24px}
-#tools button:focus-visible,.cat:focus-visible,#search button:focus-visible{outline:2px solid var(--sun);outline-offset:2px}
-#n3d{font:700 14px Oswald,sans-serif}
-#tools button[aria-pressed=true]{background:linear-gradient(135deg,var(--pink),var(--sun));color:#1a0a14;border-color:transparent}
-#tools button[hidden]{display:none}
-
-/* Tachimetro modalità guida */
-#speed{position:absolute;left:18px;bottom:232px;z-index:3;padding:6px 14px;display:flex;align-items:baseline;gap:6px}
-#speed[hidden]{display:none}
+#speed{position:absolute;left:18px;bottom:226px;z-index:3;padding:6px 14px;display:none;align-items:baseline;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
 #speed b{font:700 italic 30px/1 Oswald,sans-serif;font-variant-numeric:tabular-nums}
-#speed small{font-weight:700;opacity:.7}
-#next{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:3;padding:8px 16px;font:700 18px Oswald,sans-serif;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 32px)}
+#speed small{font-weight:700;color:var(--dim)}
+#next{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:4;padding:8px 18px;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--line);border-radius:12px}
 #next[hidden]{display:none}
-body.drive #top,body.drive #legend .keys{display:none}
+body.drive #radar{visibility:visible}
+body.drive #speed{display:flex}
+body.drive #rail,body.drive #panel,body.drive #card,body.drive #reticle,body.drive #head{display:none}
+body.drive #prompts{left:230px}
 
-/* Stato stile "caricamento" */
-#status{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:10px 16px;z-index:4;font-weight:600;max-width:calc(100vw - 32px)}
+/* Messaggi in basso al centro */
+#status{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:10px 16px;z-index:6;font-weight:600;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--line);border-radius:12px}
 #status[hidden]{display:none}
 #status i{width:16px;height:16px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:var(--sun);display:none;flex:none}
 #status.spin i{display:block;animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 
-/* Segnalini */
 .me{width:34px;height:34px;filter:drop-shadow(0 0 6px rgba(255,255,255,.6))}
 .me svg,.wp svg{width:100%;height:100%;display:block}
 .wp{width:30px;height:40px;cursor:pointer;filter:drop-shadow(0 0 8px var(--route))}
-
-/* Popup */
-.maplibregl-popup-content{background:#0f1220;color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
-.maplibregl-popup-tip{display:none}
-.maplibregl-popup-close-button{color:#fff;font-size:20px;width:32px;height:32px}
-.pop{display:grid;gap:4px;min-width:200px;max-width:260px}
-.pop .pk{font:700 12px Oswald,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--c)}
-.pop b{font-size:17px;line-height:1.2;padding-right:20px}
-.pop span{font-size:13px;opacity:.75}
-.pop span:empty{display:none}
-.pa{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.pa button,.pa a{min-height:40px;padding:0 12px;border-radius:10px;font-weight:700;font-size:13px;display:inline-flex;align-items:center;text-decoration:none;cursor:pointer}
-.pa button{border:0;background:var(--route);color:#1d0623}
-.pa a{border:1px solid var(--line);color:var(--ink)}
 .maplibregl-ctrl-attrib{background:rgba(10,12,22,.7)!important;color:#aaa}
 .maplibregl-ctrl-attrib a{color:#ccc}
+.maplibregl-ctrl-bottom-right{bottom:64px}
 
 /* Intro */
-#intro{position:absolute;inset:0;z-index:10;display:grid;place-items:center;background:radial-gradient(120% 90% at 50% 100%,#ff5fa2 0%,#6b2a7a 35%,#120d24 75%);transition:opacity .9s}
+#intro{position:absolute;inset:0;z-index:20;display:grid;place-items:center;background:radial-gradient(120% 90% at 50% 100%,#ff4fa0 0%,#6b2a7a 35%,#120d24 75%);transition:opacity .9s}
 #intro.gone{opacity:0;pointer-events:none}
 #intro div{text-align:center}
 #intro h2{margin:0;font:700 italic clamp(52px,12vw,120px)/.9 Oswald,Impact,sans-serif;color:#fff;text-shadow:0 6px 0 rgba(0,0,0,.35)}
 #intro p{margin:14px 0 0;font-weight:600;opacity:.85}
 
+/* Guida al primo avvio */
+#tour{position:fixed;inset:0;z-index:30}
+#tour[hidden]{display:none}
+#spot{position:fixed;border-radius:14px;box-shadow:0 0 0 9999px rgba(5,4,12,.72),0 0 0 3px var(--pink);transition:all .35s;pointer-events:none}
+#tcard{position:fixed;left:50%;bottom:max(110px,12vh);transform:translateX(-50%);width:min(440px,calc(100vw - 28px));padding:20px 20px 16px;background:#0f1120;border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.7)}
+#tcard.top{bottom:auto;top:max(24px,8vh)}
+#tstep{font-size:12px;color:var(--pink)}
+#tcard h3{margin:4px 0 8px;font-size:26px;line-height:1.1}
+#tcard p{margin:0;color:rgba(244,241,255,.85);font-size:15px}
+#tcard p kbd{display:inline-block;min-width:20px;padding:0 5px;border-radius:5px;background:rgba(255,255,255,.9);color:#0b0d16;font:800 11px/18px Inter,sans-serif;text-align:center}
+.tb{display:flex;align-items:center;gap:8px;margin-top:16px}
+.tb .sk{margin-right:auto;border:0;background:none;color:var(--dim);font-weight:700;min-height:44px;padding:0 6px}
+.tb .bk{border:1px solid var(--line);background:none;border-radius:10px;min-height:44px;padding:0 14px;font-weight:700}
+.tb .nx{border:0;border-radius:10px;min-height:44px;padding:0 18px;font-weight:800;background:linear-gradient(90deg,var(--pink),var(--sun));color:#1a0a14}
+.dots{display:flex;gap:5px;margin-top:14px}
+.dots i{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.22)}
+.dots i.on{background:var(--pink)}
+
 @media (max-width:640px){
-  #top h1{font-size:26px}
-  #legend{top:auto;right:12px;left:12px;bottom:12px;width:auto;padding:6px;display:flex;gap:4px;overflow-x:auto}
-  #legend h2,.keys{display:none}
-  .cat{flex:1 0 auto;width:auto;flex-direction:column;gap:2px;font-size:11.5px;padding:6px}
-  .cat .n{margin:0}
-  #radar{width:120px;height:120px;left:12px;bottom:118px}
-  #tools{right:12px;bottom:118px}
-  #status{bottom:auto;top:132px}
-  body.drive #status{top:64px}
-  #speed{left:12px;bottom:246px}
-  #tools button{width:44px;height:44px}
+  :root{--rail:54px}
+  #rail{justify-content:flex-start;padding-top:96px}
+  #rail button{width:42px;height:42px}
+  #head{top:14px;left:calc(var(--rail) + 14px)}
+  #title{font-size:26px}
+  #panel{top:76px;bottom:auto;max-height:44vh;width:calc(100vw - var(--rail) - 10px);border-radius:0 0 14px 0}
+  #card,body.idx #card{left:calc(var(--rail) + 8px);right:8px;width:auto;top:auto;bottom:70px}
+  #prompts{left:calc(var(--rail) + 8px);right:8px;bottom:10px;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;gap:6px;scrollbar-width:none}
+  #prompts button{flex:none}
+  #radar{width:120px;height:120px;left:12px;bottom:64px}
+  #speed{left:12px;bottom:194px}
+  body.drive #prompts{left:8px}
+  #status{bottom:auto;top:70px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <div id="map"></div>
+<div id="reticle" aria-hidden="true"></div>
 
 <div id="intro"><div><h2>STREET<br>RADAR</h2><p>Carico la città…</p></div></div>
 
-<div id="top">
-  <h1>STREET RADAR</h1>
-  <form id="search" class="panel" autocomplete="off">
-    <input id="q" type="search" placeholder="Cerca un luogo o un indirizzo" aria-label="Cerca un luogo">
-    <button type="submit">Vai</button>
-  </form>
-</div>
+<div id="head"><div id="clock"></div><h1 id="title" class="hd brand">Street Radar</h1></div>
 
-<aside id="legend" class="panel">
-  <h2>Legenda</h2>
-  <div id="cats"></div>
-  <p class="keys">
-    <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> muovi · <kbd>Q</kbd><kbd>E</kbd> ruota · <kbd>R</kbd><kbd>F</kbd> inclina · <kbd>+</kbd><kbd>−</kbd> zoom · <kbd>G</kbd> guida<br>
-    Tasto destro (o pressione lunga): imposta destinazione. Clic sulla destinazione per toglierla.
-  </p>
-</aside>
+<nav id="rail" aria-label="Indice della mappa"></nav>
+
+<section id="panel" hidden aria-live="polite">
+  <div class="ph"><button id="back" type="button" aria-label="Indietro">‹</button><b id="ptitle" class="hd"></b><span id="pcount"></span><button id="pclose" type="button" aria-label="Chiudi indice">×</button></div>
+  <div id="list" role="listbox"></div>
+</section>
+
+<article id="card" hidden>
+  <button class="x" type="button" aria-label="Chiudi scheda">×</button>
+  <div class="tag hd"><img alt=""><span></span></div>
+  <h3 class="hd"></h3>
+  <p class="desc"></p>
+  <p class="hours"></p>
+  <p class="dist"></p>
+  <div class="acts"><button class="dest" type="button">Imposta destinazione</button><a class="gm" target="_blank" rel="noopener">Google Maps</a></div>
+</article>
+
+<form id="searchbar" hidden autocomplete="off">
+  <input id="q" type="search" placeholder="Cerca un luogo o un indirizzo" aria-label="Cerca un luogo">
+  <button type="submit">Vai</button>
+</form>
 
 <div id="radar"><div id="mini"></div></div>
+<div id="speed"><b id="kmh">0</b><small>km/h</small></div>
+<div id="next" class="hd" hidden></div>
 
-<div id="speed" class="panel" hidden><b id="kmh">0</b><small>km/h</small></div>
-<div id="next" class="panel" hidden></div>
-
-<div id="tools">
-  <button id="bSim" class="panel" type="button" title="Simula il viaggio sul percorso" aria-label="Simula il viaggio sul percorso" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg></button>
-  <button id="bDrive" class="panel" type="button" title="Modalità guida (G)" aria-label="Modalità guida" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 16l1.5-5A2 2 0 0 1 8.4 9.5h7.2a2 2 0 0 1 1.9 1.5L19 16"/><path d="M4 16h16v3H4z"/><circle cx="7.5" cy="19.5" r="1.3"/><circle cx="16.5" cy="19.5" r="1.3"/></svg></button>
-  <button id="bLoc" class="panel" type="button" title="Vai alla mia posizione" aria-label="Vai alla mia posizione"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
-  <button id="bNorth" class="panel" type="button" title="Riporta a nord" aria-label="Riporta a nord"><svg id="needle" viewBox="0 0 24 24"><path d="M12 2l4 10h-8z" fill="#ff5fa2"/><path d="M12 22l-4-10h8z" fill="#ddd"/></svg></button>
-  <button id="b3d" class="panel" type="button" title="Vista 2D / 3D" aria-label="Cambia vista 2D o 3D"><span id="n3d">2D</span></button>
+<div id="prompts">
+  <button id="pIndex" type="button"><span>Indice</span><kbd>I</kbd></button>
+  <button id="pSearch" type="button"><span>Cerca</span><kbd>/</kbd></button>
+  <button id="pRecenter" type="button"><span>Ricentra</span><kbd>C</kbd></button>
+  <button id="p2d" type="button"><span>Vista 2D</span><kbd>V</kbd></button>
+  <button id="pNorth" type="button"><span>Nord</span><kbd>N</kbd></button>
+  <button id="pDest" type="button"><span>Imposta destinazione</span><kbd>Invio</kbd></button>
+  <button id="pRemove" type="button" hidden><span>Rimuovi destinazione</span><kbd>Canc</kbd></button>
+  <button id="pSim" type="button" hidden><span>Simula viaggio</span><kbd>P</kbd></button>
+  <button id="pDrive" type="button"><span>Guida</span><kbd>G</kbd></button>
+  <button id="pHelp" type="button"><span>Aiuto</span><kbd>H</kbd></button>
 </div>
 
-<div id="status" class="panel" role="status" hidden><i></i><span></span></div>
+<div id="status" role="status" hidden><i></i><span></span></div>
+
+<div id="tour" hidden role="dialog" aria-modal="true" aria-labelledby="ttitle">
+  <div id="spot"></div>
+  <div id="tcard">
+    <div id="tstep" class="hd"></div>
+    <h3 id="ttitle" class="hd"></h3>
+    <p id="ttext"></p>
+    <div class="dots" id="tdots"></div>
+    <div class="tb"><button class="sk" type="button">Salta</button><button class="bk" type="button">Indietro</button><button class="nx" type="button">Avanti</button></div>
+  </div>
+</div>
 
 <script type="application/json" id="mapstyle">
 {
@@ -221,26 +291,60 @@ body.drive #top,body.drive #legend .keys{display:none}
 <script>
 window.webglOk = function () { try { var c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
 window.introFail = function (m) { var p = document.querySelector('#intro p'); if (p) { p.textContent = m; p.style.maxWidth = '520px'; p.style.margin = '14px auto 0'; p.style.padding = '0 20px'; } };
-setTimeout(function () { var i = document.getElementById('intro'); if (i && !i.classList.contains('gone')) introFail('La mappa non arriva. Nell\'anteprima dentro Claude non può funzionare: scarica il file e aprilo con Chrome, con internet attivo.'); }, 12000);
+setTimeout(function () { var i = document.getElementById('intro'); if (i && !i.classList.contains('gone')) introFail('La mappa non arriva. Controlla la connessione e ricarica la pagina.'); }, 15000);
 </script>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
-if (!window.maplibregl) introFail('Non riesco a scaricare il motore della mappa. Serve internet, e l\'anteprima dentro Claude lo blocca: scarica il file e aprilo con Chrome.');
+if (!window.maplibregl) introFail('Non riesco a scaricare il motore della mappa: serve una connessione internet.');
 else if (!webglOk()) introFail('Questo browser non supporta la grafica 3D (WebGL). Prova con Chrome aggiornato.');
 else {
 const $ = s => document.querySelector(s);
+
+/* ---------- Categorie e sezioni dell'indice ---------- */
 const CATS = {
-  tab:  {label: 'Tabacchi',     color: '#2f7dff', on: true},
-  bank: {label: 'Banche',       color: '#21b46b', on: true},
-  fuel: {label: 'Distributori', color: '#ff5533', on: true},
-  food: {label: 'Fast food',    color: '#ffbf1f', on: true}
+  bank: {label: 'Banche', color: '#21b46b'},
+  atm:  {label: 'Bancomat', color: '#7fd99a'},
+  fuel: {label: 'Distributori', color: '#ff5533'},
+  ev:   {label: 'Ricarica elettrica', color: '#23c4d9'},
+  food: {label: 'Fast food', color: '#ffbf1f'},
+  tab:  {label: 'Tabacchi', color: '#2f7dff'}
 };
+const ICON = {
+  me: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l7 19-7-4-7 4z"/></svg>',
+  money: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M17 6.5A7 7 0 1 0 17 17.5"/><path d="M4 10h9M4 14h9"/></svg>',
+  veh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 15l1.5-5A2 2 0 0 1 8.4 8.5h7.2a2 2 0 0 1 1.9 1.5L19 15"/><path d="M4 15h16v3H4z"/><circle cx="7.5" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/></svg>',
+  food: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 3v7a2 2 0 0 0 2 2v9M11 3v7a2 2 0 0 1-2 2M17 21V3c-2 1-3 4-3 8h3"/></svg>',
+  shop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 8h14l-1 13H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>'
+};
+const SECTIONS = [
+  {id: 'me', name: 'Personale', cats: null},
+  {id: 'money', name: 'Soldi', cats: ['bank', 'atm']},
+  {id: 'veh', name: 'Veicoli', cats: ['fuel', 'ev']},
+  {id: 'food', name: 'Cibo e bevande', cats: ['food']},
+  {id: 'shop', name: 'Negozi', cats: ['tab']}
+];
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const START = {center: [12.4823, 41.8960], zoom: 15.6, pitch: 60, bearing: -24}; // partenza: Roma, finché non arriva il GPS
+const START = {center: [12.4823, 41.8960], zoom: 15.6, pitch: 60, bearing: -24}; // Roma, finché non arriva il GPS
 const EMPTY = {type: 'FeatureCollection', features: []};
 const baseStyle = JSON.parse($('#mapstyle').textContent);
+const TOUR_KEY = 'streetradar.guida.v1';
 
-/* ---------- Stato ---------- */
+/* ---------- Utilità ---------- */
+const rad = x => x * Math.PI / 180;
+function dist(a, b) {
+  const dLat = rad(b[1] - a[1]), dLon = rad(b[0] - a[0]);
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(s));
+}
+function bearingTo(a, b) {
+  const y = Math.sin(rad(b[0] - a[0])) * Math.cos(rad(b[1]));
+  const x = Math.cos(rad(a[1])) * Math.sin(rad(b[1])) - Math.sin(rad(a[1])) * Math.cos(rad(b[1])) * Math.cos(rad(b[0] - a[0]));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+function fmtDist(m) { return m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km'; }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+
 let stTimer;
 function status(text, spin) {
   const el = $('#status');
@@ -250,8 +354,10 @@ function status(text, spin) {
   clearTimeout(stTimer);
   if (text && !spin) stTimer = setTimeout(() => { el.hidden = true; }, 5000);
 }
+function tick() { $('#clock').textContent = new Date().toLocaleTimeString('it-IT', {hour: '2-digit', minute: '2-digit'}); }
+tick(); setInterval(tick, 15000);
 
-/* ---------- Icone "blip" ---------- */
+/* ---------- Blip ---------- */
 function blipCanvas(cat) {
   const c = document.createElement('canvas'); c.width = c.height = 72;
   const g = c.getContext('2d');
@@ -261,10 +367,15 @@ function blipCanvas(cat) {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   if (cat === 'tab') { g.font = '900 38px Arial, sans-serif'; g.fillText('T', 36, 38); }
   else if (cat === 'bank') { g.font = '900 34px Arial, sans-serif'; g.fillText('€', 35, 38); }
-  else if (cat === 'fuel') {
+  else if (cat === 'atm') {
+    g.fillStyle = '#0d3b1f'; g.fillRect(20, 24, 32, 22);
+    g.fillStyle = '#fff'; g.fillRect(20, 29, 32, 5); g.fillRect(24, 38, 10, 4);
+  } else if (cat === 'fuel') {
     g.fillRect(22, 20, 18, 32);
     g.fillStyle = CATS.fuel.color; g.fillRect(26, 24, 10, 8);
     g.beginPath(); g.moveTo(40, 27); g.lineTo(47, 33); g.lineTo(47, 46); g.quadraticCurveTo(47, 51, 43, 50); g.stroke();
+  } else if (cat === 'ev') {
+    g.beginPath(); g.moveTo(39, 15); g.lineTo(24, 39); g.lineTo(34, 39); g.lineTo(31, 57); g.lineTo(48, 31); g.lineTo(37, 31); g.closePath(); g.fill();
   } else {
     g.fillStyle = '#3a1d08';
     g.beginPath(); g.moveTo(19, 33); g.bezierCurveTo(20, 15, 52, 15, 53, 33); g.closePath(); g.fill();
@@ -274,25 +385,8 @@ function blipCanvas(cat) {
   }
   return c;
 }
-const ICONS = {};
-for (const k in CATS) {
-  const c = blipCanvas(k);
-  ICONS[k] = {data: c.getContext('2d').getImageData(0, 0, 72, 72), url: c.toDataURL()};
-}
-
-/* ---------- Legenda ---------- */
-$('#cats').innerHTML = Object.keys(CATS).map(k =>
-  `<button class="cat" type="button" data-k="${k}" aria-pressed="true"><img alt="" src="${ICONS[k].url}"><span>${CATS[k].label}</span><span class="n" id="n-${k}">0</span></button>`
-).join('');
-$('#cats').addEventListener('click', e => {
-  const b = e.target.closest('.cat'); if (!b) return;
-  const k = b.dataset.k; CATS[k].on = !CATS[k].on;
-  b.setAttribute('aria-pressed', CATS[k].on);
-  for (const m of [map, mini]) if (m.getLayer('poi')) m.setFilter('poi', catFilter());
-});
-function catFilter() {
-  return ['in', ['get', 'cat'], ['literal', Object.keys(CATS).filter(k => CATS[k].on)]];
-}
+const BLIP = {};
+for (const k in CATS) { const c = blipCanvas(k); BLIP[k] = {data: c.getContext('2d').getImageData(0, 0, 72, 72), url: c.toDataURL()}; }
 
 /* ---------- Mappe ---------- */
 const map = new maplibregl.Map({
@@ -302,75 +396,58 @@ const map = new maplibregl.Map({
 map.keyboard.disable();
 const miniStyle = JSON.parse(JSON.stringify(baseStyle));
 miniStyle.layers = miniStyle.layers.filter(l => !/labels/.test(l.id));
-const mini = new maplibregl.Map({
-  container: 'mini', style: miniStyle, center: START.center, zoom: START.zoom - 2.2,
-  pitch: 35, bearing: START.bearing, interactive: false, attributionControl: false
-});
+const mini = new maplibregl.Map({container: 'mini', style: miniStyle, center: START.center, zoom: START.zoom - 2.2, pitch: 35, bearing: START.bearing, interactive: false, attributionControl: false});
 
 function addLayers(m, small) {
-  for (const k in CATS) if (!m.hasImage('b-' + k)) m.addImage('b-' + k, ICONS[k].data, {pixelRatio: 2});
+  for (const k in CATS) if (!m.hasImage('b-' + k)) m.addImage('b-' + k, BLIP[k].data, {pixelRatio: 2});
   m.addSource('poi', {type: 'geojson', data: collection()});
   m.addSource('route', {type: 'geojson', data: routeData || EMPTY});
   const lay = {'line-cap': 'round', 'line-join': 'round'};
-  m.addLayer({id: 'route-glow', type: 'line', source: 'route', layout: lay,
-    paint: {'line-color': '#e04cff', 'line-width': small ? 8 : 16, 'line-blur': 8, 'line-opacity': 0.55}});
-  m.addLayer({id: 'route', type: 'line', source: 'route', layout: lay,
-    paint: {'line-color': '#f07bff', 'line-width': small ? 3 : 6}});
-  m.addLayer({id: 'poi', type: 'symbol', source: 'poi', filter: catFilter(), layout: {
+  m.addLayer({id: 'route-glow', type: 'line', source: 'route', layout: lay, paint: {'line-color': '#ff4fd8', 'line-width': small ? 8 : 16, 'line-blur': 8, 'line-opacity': 0.55}});
+  m.addLayer({id: 'route', type: 'line', source: 'route', layout: lay, paint: {'line-color': '#f07bff', 'line-width': small ? 3 : 6}});
+  m.addLayer({id: 'poi', type: 'symbol', source: 'poi', filter: poiFilter(), layout: {
     'icon-image': ['concat', 'b-', ['get', 'cat']],
     'icon-size': small ? 0.6 : ['interpolate', ['linear'], ['zoom'], 13, 0.7, 17, 1.1],
     'icon-allow-overlap': true, 'icon-pitch-alignment': 'viewport'
   }});
 }
-
 map.on('load', () => {
   addLayers(map, false);
   $('#intro').classList.add('gone');
   scan();
-  locate();
+  if (!store(TOUR_KEY)) setTimeout(() => startTour(), 700); else locate();
 });
 mini.on('load', () => addLayers(mini, true));
-map.on('error', e => {
-  if (e && e.error && /fetch|tile|Failed/i.test(String(e.error.message))) status('Problema nel caricare la mappa: controlla la connessione');
-});
+map.on('error', e => { if (e && e.error && /fetch|tile|Failed/i.test(String(e.error.message))) status('Problema nel caricare la mappa: controlla la connessione'); });
 
-/* ---------- Punti di interesse (OpenStreetMap / Overpass) ---------- */
-const pois = new Map();
-const scanned = [];
+/* ---------- Dati (OpenStreetMap / Overpass) ---------- */
+const pois = new Map(), scanned = [];
 let busy = false, again = false;
-
 function collection() { return {type: 'FeatureCollection', features: [...pois.values()]}; }
 function refresh() {
   const d = collection();
   for (const m of [map, mini]) { const s = m.getSource && m.getSource('poi'); if (s) s.setData(d); }
-  counts();
+  if (idx.open) { if (idx.level === 'place') buildPlaces(true); renderIndex(); }
 }
-function counts() {
-  const b = map.getBounds(), n = {tab: 0, bank: 0, fuel: 0, food: 0};
-  for (const f of pois.values()) if (b.contains(f.geometry.coordinates)) n[f.properties.cat]++;
-  for (const k in n) $('#n-' + k).textContent = n[k];
-}
-
 function ingest(els) {
   for (const el of els) {
-    const t = el.tags || {};
-    const cat = t.shop === 'tobacco' ? 'tab' : t.amenity === 'bank' ? 'bank' : t.amenity === 'fuel' ? 'fuel' : t.amenity === 'fast_food' ? 'food' : null;
+    const t = el.tags || {}, a = t.amenity;
+    const cat = t.shop === 'tobacco' ? 'tab' : a === 'bank' ? 'bank' : a === 'atm' ? 'atm' : a === 'fuel' ? 'fuel' : a === 'charging_station' ? 'ev' : a === 'fast_food' ? 'food' : null;
     const lat = el.lat ?? (el.center && el.center.lat), lon = el.lon ?? (el.center && el.center.lon);
     if (!cat || lat == null || lon == null) continue;
     const id = el.type[0] + el.id;
     const street = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
     pois.set(id, {type: 'Feature', geometry: {type: 'Point', coordinates: [lon, lat]}, properties: {
-      id, cat, name: t.name || t.brand || CATS[cat].label, brand: t.brand && t.brand !== t.name ? t.brand : '',
+      id, cat, name: t.name || t.brand || t.operator || CATS[cat].label,
+      brand: t.brand && t.brand !== t.name ? t.brand : (t.operator && t.operator !== t.name ? t.operator : ''),
       hours: t.opening_hours || '', addr: street + (t['addr:city'] ? (street ? ', ' : '') + t['addr:city'] : '')
     }});
   }
   refresh();
 }
-
 async function scan() {
   if (map.getZoom() < 13) { status('Avvicinati per scansionare la zona'); return; }
   const b = map.getBounds(), c = map.getCenter();
-  // con la vista inclinata l'orizzonte è lontanissimo: limito l'area attorno al centro
   const hy = Math.min((b.getNorth() - b.getSouth()) / 2 * 1.15, 0.035);
   const hx = Math.min((b.getEast() - b.getWest()) / 2 * 1.15, 0.05);
   const box = [c.lat - hy, c.lng - hx, c.lat + hy, c.lng + hx];
@@ -379,7 +456,7 @@ async function scan() {
   if (busy) { again = true; return; }
   busy = true; status('Scansione della zona…', true);
   const bb = box.map(v => v.toFixed(5)).join(',');
-  const q = `[out:json][timeout:25];(nwr["shop"="tobacco"](${bb});nwr["amenity"~"^(bank|fuel|fast_food)$"](${bb}););out center tags;`;
+  const q = `[out:json][timeout:25];(nwr["shop"="tobacco"](${bb});nwr["amenity"~"^(bank|atm|fuel|charging_station|fast_food)$"](${bb}););out center tags;`;
   let ok = false;
   for (const url of OVERPASS) {
     try {
@@ -394,41 +471,142 @@ async function scan() {
   if (again) { again = false; scan(); }
 }
 let scanT;
-map.on('moveend', () => { counts(); clearTimeout(scanT); scanT = setTimeout(scan, 400); });
+map.on('moveend', () => { clearTimeout(scanT); scanT = setTimeout(scan, 400); });
 
-/* ---------- Popup ---------- */
-const popup = new maplibregl.Popup({offset: 22, maxWidth: '280px'});
-map.on('click', 'poi', e => {
-  const f = e.features[0], p = f.properties, ll = f.geometry.coordinates.slice();
-  const el = document.createElement('div'); el.className = 'pop';
-  el.innerHTML = '<div class="pk"></div><b></b><span class="pb"></span><span class="ad"></span><span class="ho"></span>' +
-    '<div class="pa"><button type="button">Imposta destinazione</button><a target="_blank" rel="noopener">Google Maps</a></div>';
+/* ---------- Indice (colonna a sinistra) ---------- */
+const idx = {open: false, level: 'sec', s: 1, c: 0, p: 0, cat: null, list: []};
+function poiFilter() {
+  const keys = idx.open && idx.level === 'place' ? [idx.cat] : Object.keys(CATS);
+  return ['in', ['get', 'cat'], ['literal', keys]];
+}
+function applyFilter() { for (const m of [map, mini]) if (m.getLayer && m.getLayer('poi')) m.setFilter('poi', poiFilter()); }
+function countCat(k) { let n = 0; for (const f of pois.values()) if (f.properties.cat === k) n++; return n; }
+function personalRows() {
+  return [
+    {label: 'La tua posizione', sub: me ? 'GPS attivo' : 'Tocca per attivare il GPS', act: () => { locate(); }},
+    {label: 'Destinazione', sub: wp ? (me ? 'a ' + fmtDist(dist(me, wp)) : 'impostata') : 'Nessuna destinazione', act: () => { if (wp) map.flyTo({center: wp, zoom: Math.max(map.getZoom(), 16), duration: 1200}); else status('Imposta una destinazione con Invio, tasto destro o da un luogo'); }}
+  ];
+}
+function ref() { return me || map.getCenter().toArray(); }
+function buildPlaces(keep) {
+  const selId = keep && idx.list[idx.p] ? idx.list[idx.p].f.properties.id : null;
+  const r = idx.ref || ref();
+  idx.list = [...pois.values()].filter(f => f.properties.cat === idx.cat)
+    .map(f => ({f, d: dist(r, f.geometry.coordinates)})).sort((a, b) => a.d - b.d).slice(0, 150);
+  const i = selId ? idx.list.findIndex(x => x.f.properties.id === selId) : -1;
+  idx.p = i >= 0 ? i : Math.min(idx.p, Math.max(idx.list.length - 1, 0));
+}
+function renderRail() {
+  $('#rail').innerHTML = SECTIONS.map((s, i) =>
+    `<button type="button" data-i="${i}" aria-label="${s.name}" title="${s.name}" class="${idx.open && idx.s === i ? (idx.level === 'sec' ? 'on' : 'cur on') : ''}">${ICON[s.id]}</button>`).join('');
+}
+function renderIndex() {
+  document.body.classList.toggle('idx', idx.open);
+  renderRail();
+  const t = $('#title');
+  if (!idx.open) { t.textContent = 'Street Radar'; t.classList.add('brand'); $('#panel').hidden = true; renderPrompts(); return; }
+  const sec = SECTIONS[idx.s];
+  t.classList.remove('brand');
+  t.textContent = sec.name;
+  $('#panel').hidden = false;
+  const list = $('#list');
+  if (idx.level === 'place') {
+    $('#ptitle').textContent = CATS[idx.cat].label;
+    $('#pcount').textContent = idx.list.length ? `${idx.p + 1} / ${idx.list.length}` : '';
+    list.innerHTML = idx.list.length ? idx.list.map((x, i) => {
+      const p = x.f.properties;
+      return `<button type="button" role="option" class="row${i === idx.p ? ' sel' : ''}" data-i="${i}"><img alt="" src="${BLIP[p.cat].url}"><span class="t">${esc(p.name)}<small>${esc(p.addr || p.brand || CATS[p.cat].label)}</small></span><span class="n">${fmtDist(x.d)}</span></button>`;
+    }).join('') : '<p class="empty">Niente in questa zona. Spostati o avvicinati: la mappa scansiona da sola i dintorni.</p>';
+  } else if (!sec.cats) {
+    $('#ptitle').textContent = sec.name; $('#pcount').textContent = '';
+    list.innerHTML = personalRows().map((r, i) =>
+      `<button type="button" role="option" class="row${idx.level === 'cat' && i === idx.c ? ' sel' : ''}" data-i="${i}"><span class="t">${esc(r.label)}<small>${esc(r.sub)}</small></span><span class="ch">›</span></button>`).join('');
+  } else {
+    $('#ptitle').textContent = sec.name; $('#pcount').textContent = '';
+    list.innerHTML = sec.cats.map((k, i) =>
+      `<button type="button" role="option" class="row${idx.level === 'cat' && i === idx.c ? ' sel' : ''}" data-i="${i}"><img alt="" src="${BLIP[k].url}"><span class="t">${CATS[k].label}</span><span class="n">${countCat(k)}</span><span class="ch">›</span></button>`).join('');
+  }
+  const sel = list.querySelector('.sel'); if (sel) sel.scrollIntoView({block: 'nearest'});
+  renderPrompts();
+}
+function openIndex(s) {
+  if (drive) return;
+  idx.open = true; idx.s = s ?? idx.s; idx.level = s != null ? 'cat' : 'sec'; idx.c = 0;
+  applyFilter(); renderIndex();
+}
+function closeIndex() { idx.open = false; idx.level = 'sec'; hideCard(); applyFilter(); renderIndex(); }
+function enterCat(i) {
+  const sec = SECTIONS[idx.s];
+  idx.c = i;
+  if (!sec.cats) { renderIndex(); personalRows()[i].act(); return; }
+  idx.level = 'place'; idx.cat = sec.cats[i]; idx.ref = ref(); idx.p = 0; buildPlaces(false);
+  applyFilter(); renderIndex();
+  if (idx.list.length) selectPlace(0); else hideCard();
+}
+function selectPlace(i) {
+  if (!idx.list[i]) return;
+  idx.p = i; renderIndex();
+  const f = idx.list[i].f;
+  showCard(f);
+  map.flyTo({center: f.geometry.coordinates, zoom: Math.max(map.getZoom(), 16.3), duration: 900});
+}
+function back() {
+  if (!idx.open) return;
+  if (idx.level === 'place') { idx.level = 'cat'; hideCard(); applyFilter(); renderIndex(); }
+  else if (idx.level === 'cat') { idx.level = 'sec'; renderIndex(); }
+  else closeIndex();
+}
+$('#rail').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = +b.dataset.i;
+  if (idx.open && idx.s === i && idx.level !== 'place') { closeIndex(); return; }
+  hideCard(); openIndex(i);
+});
+$('#list').addEventListener('click', e => {
+  const b = e.target.closest('.row'); if (!b) return;
+  const i = +b.dataset.i;
+  if (idx.level === 'place') selectPlace(i); else enterCat(i);
+});
+$('#back').addEventListener('click', back);
+$('#pclose').addEventListener('click', closeIndex);
+
+/* ---------- Scheda luogo ---------- */
+let cardF = null;
+function showCard(f) {
+  cardF = f;
+  const p = f.properties, ll = f.geometry.coordinates, el = $('#card');
   el.style.setProperty('--c', CATS[p.cat].color);
-  el.querySelector('.pk').textContent = CATS[p.cat].label;
-  el.querySelector('b').textContent = p.name;
-  el.querySelector('.pb').textContent = p.brand;
-  el.querySelector('.ad').textContent = p.addr;
-  el.querySelector('.ho').textContent = p.hours ? 'Orari: ' + p.hours : '';
-  el.querySelector('button').addEventListener('click', () => { setWaypoint(ll); popup.remove(); });
-  el.querySelector('a').href = `https://www.google.com/maps/dir/?api=1&destination=${ll[1]},${ll[0]}`;
-  popup.setLngLat(ll).setDOMContent(el).addTo(map);
+  el.querySelector('.tag img').src = BLIP[p.cat].url;
+  el.querySelector('.tag span').textContent = CATS[p.cat].label;
+  el.querySelector('h3').textContent = p.name;
+  el.querySelector('.desc').textContent = [p.brand, p.addr].filter(Boolean).join(' · ');
+  el.querySelector('.hours').textContent = p.hours ? 'Orari: ' + p.hours : '';
+  el.querySelector('.dist').textContent = me ? 'A ' + fmtDist(dist(me, ll)) + ' da te' : 'Attiva il GPS per vedere la distanza';
+  el.querySelector('.gm').href = `https://www.google.com/maps/dir/?api=1&destination=${ll[1]},${ll[0]}`;
+  el.querySelector('.dest').textContent = isWp(ll) ? 'Rimuovi destinazione' : 'Imposta destinazione';
+  el.hidden = false;
+}
+function hideCard() { cardF = null; $('#card').hidden = true; }
+function isWp(ll) { return wp && Math.abs(wp[0] - ll[0]) < 1e-7 && Math.abs(wp[1] - ll[1]) < 1e-7; }
+function cardDest() {
+  if (!cardF) return;
+  const ll = cardF.geometry.coordinates;
+  if (isWp(ll)) clearWaypoint(); else setWaypoint(ll.slice());
+  showCard(cardF);
+}
+$('#card .dest').addEventListener('click', cardDest);
+$('#card .x').addEventListener('click', hideCard);
+map.on('click', 'poi', e => {
+  const f = e.features[0];
+  const full = pois.get(f.properties.id) || f;
+  if (idx.open && idx.level === 'place') {
+    const i = idx.list.findIndex(x => x.f.properties.id === f.properties.id);
+    if (i >= 0) { selectPlace(i); return; }
+  }
+  showCard(full);
 });
 map.on('mouseenter', 'poi', () => { map.getCanvas().style.cursor = 'pointer'; });
 map.on('mouseleave', 'poi', () => { map.getCanvas().style.cursor = ''; });
-
-/* ---------- Geometria ---------- */
-const rad = x => x * Math.PI / 180;
-function dist(a, b) {
-  const dLat = rad(b[1] - a[1]), dLon = rad(b[0] - a[0]);
-  const s = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLon / 2) ** 2;
-  return 2 * 6371000 * Math.asin(Math.sqrt(s));
-}
-function bearingTo(a, b) {
-  const y = Math.sin(rad(b[0] - a[0])) * Math.cos(rad(b[1]));
-  const x = Math.cos(rad(a[1])) * Math.sin(rad(b[1])) - Math.sin(rad(a[1])) * Math.cos(rad(b[1])) * Math.cos(rad(b[0] - a[0]));
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-}
-function fmtDist(m) { return m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km'; }
 
 /* ---------- Giocatore (GPS) ---------- */
 const arrow = '<svg viewBox="0 0 40 40"><path d="M20 4 L33 34 L20 27 L7 34 Z" fill="#fff" stroke="#0a0c14" stroke-width="3" stroke-linejoin="round"/></svg>';
@@ -453,38 +631,35 @@ function onFix(lon, lat, h, v) {
     firstFix = false; status('');
     if (!drive) map.flyTo({center: me, zoom: 16, pitch: 60, duration: 2200});
     if (wp) route();
+    if (idx.open && !SECTIONS[idx.s].cats) renderIndex();
   }
   if (drive && !paused) follow(sim ? 950 : 1000); else syncMini();
   navUpdate();
 }
-
 function locate() {
   if (me) { if (drive) { paused = false; follow(800); } else map.flyTo({center: me, zoom: Math.max(map.getZoom(), 16), duration: 1500}); return; }
   if (!navigator.geolocation) { status('Questo browser non dà la posizione'); return; }
   if (watchId !== null) return;
   status('Cerco la tua posizione…', true);
   watchId = navigator.geolocation.watchPosition(p => {
-    if (sim) return; // durante la simulazione il GPS vero aspetta
+    if (sim) return;
     onFix(p.coords.longitude, p.coords.latitude, p.coords.heading, p.coords.speed);
   }, () => { watchId = null; status('Posizione non disponibile: esplora pure a mano'); }, {enableHighAccuracy: true, maximumAge: 2000});
 }
-$('#bLoc').addEventListener('click', locate);
 
 /* ---------- Modalità guida ---------- */
 function follow(dur) {
   if (!me) return;
-  const H = map.getContainer().clientHeight;
-  const kmh = speed * 3.6;
-  const z = 18 - Math.min(Math.max((kmh - 30) / 40, 0), 1.6); // più vai veloce, più la camera si allarga
+  const H = map.getContainer().clientHeight, kmh = speed * 3.6;
+  const z = 18 - Math.min(Math.max((kmh - 30) / 40, 0), 1.6);
   map.easeTo({center: me, bearing: heading ?? map.getBearing(), pitch: 68, zoom: z,
     padding: {top: Math.round(H * 0.42), bottom: 0, left: 0, right: 0}, duration: dur, easing: t => t});
 }
 function setDrive(on) {
   drive = on; paused = false;
+  if (on && idx.open) closeIndex();
+  hideCard();
   document.body.classList.toggle('drive', on);
-  $('#bDrive').setAttribute('aria-pressed', String(on));
-  $('#speed').hidden = !on;
-  popup.remove();
   if (on) {
     compass();
     if (me) follow(1200); else { locate(); status('Modalità guida: aspetto il GPS…', true); }
@@ -492,15 +667,14 @@ function setDrive(on) {
     stopSim();
     map.easeTo({padding: {top: 0, bottom: 0, left: 0, right: 0}, pitch: 60, zoom: Math.min(map.getZoom(), 16.5), duration: 900});
   }
-  navUpdate();
+  navUpdate(); renderPrompts();
 }
-function driveButton() {
-  if (drive && paused) { paused = false; status(''); follow(800); }
-  else setDrive(!drive);
+function recenter() {
+  if (drive) { paused = false; status(''); follow(800); renderPrompts(); }
+  else locate();
 }
-$('#bDrive').addEventListener('click', driveButton);
 function unhook(e) {
-  if (drive && !paused && e.originalEvent) { paused = true; status('Camera libera: premi il pulsante auto per riagganciarla'); }
+  if (drive && !paused && e.originalEvent) { paused = true; status('Camera libera: usa Ricentra per riagganciarla'); }
 }
 map.on('dragstart', unhook);
 map.on('rotatestart', unhook);
@@ -513,7 +687,7 @@ function compass() {
     const h = e => {
       let c = e.webkitCompassHeading;
       if ((c == null || isNaN(c)) && e.absolute && e.alpha != null) c = 360 - e.alpha;
-      if (c == null || isNaN(c) || speed > 1.5 || sim) return; // in movimento comanda il GPS
+      if (c == null || isNaN(c) || speed > 1.5 || sim) return;
       heading = c;
       const now = Date.now(); if (now - lastRot < 250) return; lastRot = now;
       meMain.setRotation(c); meMini.setRotation(c);
@@ -526,7 +700,7 @@ function compass() {
   else if (D) start();
 }
 
-/* ---------- Destinazione, percorso e indicazioni ---------- */
+/* ---------- Destinazione, percorso, indicazioni ---------- */
 let wp = null, routeData = null, steps = [], stepIdx = 0, routing = false, lastRouteT = 0;
 const wpDiv = document.createElement('div'); wpDiv.className = 'wp'; wpDiv.title = 'Clic per togliere la destinazione';
 wpDiv.innerHTML = '<svg viewBox="0 0 30 40"><path d="M15 39 C15 39 3 23 3 14 A12 12 0 0 1 27 14 C27 23 15 39 15 39Z" fill="#f07bff" stroke="#1d0623" stroke-width="2.5"/><circle cx="15" cy="14" r="4.5" fill="#1d0623"/></svg>';
@@ -536,19 +710,24 @@ wpDiv.addEventListener('click', e => { e.stopPropagation(); clearWaypoint(); });
 function setRoute(d) {
   routeData = d;
   for (const m of [map, mini]) { const s = m.getSource && m.getSource('route'); if (s) s.setData(d || EMPTY); }
-  $('#bSim').hidden = !d;
+  renderPrompts();
 }
 function clearWaypoint(msg) {
   stopSim();
   wp = null; steps = []; wpMarker.remove(); setRoute(null);
   $('#next').hidden = true;
+  if (cardF) showCard(cardF);
+  if (idx.open && !SECTIONS[idx.s].cats) renderIndex();
   status(msg || 'Destinazione rimossa');
 }
-function setWaypoint(ll) { stopSim(); wp = ll; steps = []; wpMarker.setLngLat(ll).addTo(map); setRoute(null); route(); }
-
+function setWaypoint(ll) {
+  stopSim(); wp = ll; steps = [];
+  wpMarker.setLngLat(ll).addTo(map); setRoute(null); route();
+  if (idx.open && !SECTIONS[idx.s].cats) renderIndex();
+}
 async function route() {
   if (!wp) return;
-  if (!me) { status('Destinazione segnata. Attiva la posizione per tracciare il percorso'); return; }
+  if (!me) { status('Destinazione segnata. Attiva il GPS per tracciare il percorso'); return; }
   if (routing) return;
   routing = true; lastRouteT = Date.now();
   status('Calcolo il percorso…', true);
@@ -556,9 +735,7 @@ async function route() {
     const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${me[0]},${me[1]};${wp[0]},${wp[1]}?overview=full&geometries=geojson&steps=true`);
     const j = await r.json(), rt = j.routes && j.routes[0];
     if (!rt) throw new Error('nessun percorso');
-    steps = ((rt.legs[0] && rt.legs[0].steps) || []).map(s => ({
-      loc: s.maneuver.location, type: s.maneuver.type, mod: s.maneuver.modifier || '', exit: s.maneuver.exit, name: s.name || ''
-    }));
+    steps = ((rt.legs[0] && rt.legs[0].steps) || []).map(s => ({loc: s.maneuver.location, type: s.maneuver.type, mod: s.maneuver.modifier || '', exit: s.maneuver.exit, name: s.name || ''}));
     stepIdx = Math.min(1, steps.length - 1);
     setRoute({type: 'Feature', geometry: rt.geometry, properties: {}});
     status(`${fmtDist(rt.distance)} · circa ${Math.max(1, Math.round(rt.duration / 60))} min in auto`);
@@ -566,10 +743,8 @@ async function route() {
   routing = false;
   navUpdate();
 }
-
 const DIR = {left: 'gira a sinistra', 'slight left': 'tieni la sinistra', 'sharp left': 'gira stretto a sinistra',
-  right: 'gira a destra', 'slight right': 'tieni la destra', 'sharp right': 'gira stretto a destra',
-  straight: 'prosegui dritto', uturn: 'fai inversione'};
+  right: 'gira a destra', 'slight right': 'tieni la destra', 'sharp right': 'gira stretto a destra', straight: 'prosegui dritto', uturn: 'fai inversione'};
 function say(s) {
   if (s.type === 'arrive') return 'sei arrivato';
   if (s.type === 'roundabout' || s.type === 'rotary') return `alla rotonda prendi la ${s.exit || 1}ª uscita`;
@@ -596,16 +771,12 @@ function navUpdate() {
   el.textContent = s.type === 'arrive' && dist(me, s.loc) < 60 ? 'Sei quasi arrivato' : `Tra ${fmtDist(dist(me, s.loc))} ${say(s)}`;
 }
 
-/* ---------- Simulazione viaggio (per provarla da fermo) ---------- */
-function stopSim() {
-  if (!sim) return;
-  clearInterval(sim); sim = null;
-  $('#bSim').setAttribute('aria-pressed', 'false');
-}
+/* ---------- Simulazione ---------- */
+function stopSim() { if (!sim) return; clearInterval(sim); sim = null; renderPrompts(); }
 function simToggle() {
   if (sim) { stopSim(); status('Simulazione fermata'); return; }
-  if (!routeData) return;
-  const c = routeData.geometry.coordinates, v = 14; // circa 50 km/h
+  if (!routeData) { status('Prima imposta una destinazione'); return; }
+  const c = routeData.geometry.coordinates, v = 14;
   let i = 0, pos = c[0].slice();
   if (!drive) setDrive(true);
   paused = false;
@@ -621,15 +792,48 @@ function simToggle() {
     onFix(pos[0], pos[1], h, v);
     if (done) stopSim();
   }, 1000);
-  $('#bSim').setAttribute('aria-pressed', 'true');
+  renderPrompts();
   status('Simulazione: 50 km/h lungo il percorso');
 }
-$('#bSim').addEventListener('click', simToggle);
 
+/* ---------- Comandi ---------- */
+function setLabel(id, text) { $(id).querySelector('span').textContent = text; }
+function renderPrompts() {
+  const show = (id, on) => { $(id).hidden = !on; };
+  show('#pIndex', !drive); setLabel('#pIndex', idx.open ? 'Chiudi indice' : 'Indice');
+  show('#pSearch', !drive);
+  show('#p2d', !drive); setLabel('#p2d', map.getPitch() > 5 ? 'Vista 2D' : 'Vista 3D');
+  show('#pNorth', !drive);
+  show('#pDest', !drive && !(idx.open && idx.level === 'place' && cardF && isWp(cardF.geometry.coordinates)));
+  show('#pRemove', !!wp);
+  show('#pSim', !!routeData); setLabel('#pSim', sim ? 'Ferma simulazione' : 'Simula viaggio');
+  setLabel('#pRecenter', drive && paused ? 'Riaggancia camera' : 'Ricentra');
+  setLabel('#pDrive', drive ? 'Esci dalla guida' : 'Guida');
+}
+function destHere() {
+  if (idx.open && idx.level === 'place' && cardF) { cardDest(); return; }
+  const c = map.getCenter(); setWaypoint([c.lng, c.lat]);
+}
+function toggle2d() { map.easeTo({pitch: map.getPitch() > 5 ? 0 : 60, duration: 800}); }
+function openSearch() { const f = $('#searchbar'); f.hidden = false; $('#q').focus(); $('#q').select(); }
+function closeSearch() { $('#searchbar').hidden = true; $('#q').blur(); }
+$('#pIndex').addEventListener('click', () => idx.open ? closeIndex() : openIndex());
+$('#pSearch').addEventListener('click', openSearch);
+$('#pRecenter').addEventListener('click', recenter);
+$('#p2d').addEventListener('click', toggle2d);
+$('#pNorth').addEventListener('click', () => map.easeTo({bearing: 0, duration: 600}));
+$('#pDest').addEventListener('click', destHere);
+$('#pRemove').addEventListener('click', () => clearWaypoint());
+$('#pSim').addEventListener('click', simToggle);
+$('#pDrive').addEventListener('click', () => setDrive(!drive));
+$('#pHelp').addEventListener('click', () => startTour());
+map.on('pitchend', renderPrompts);
+
+/* destinazione con tasto destro o pressione lunga */
 let rDown = null, lp = null;
 map.on('mousedown', e => { if (e.originalEvent.button === 2) rDown = e.point; });
 map.on('contextmenu', e => {
-  if (rDown && Math.hypot(e.point.x - rDown.x, e.point.y - rDown.y) > 6) return; // era una rotazione
+  if (rDown && Math.hypot(e.point.x - rDown.x, e.point.y - rDown.y) > 6) return;
   setWaypoint([e.lngLat.lng, e.lngLat.lat]);
 });
 map.on('touchstart', e => {
@@ -640,23 +844,33 @@ map.on('touchstart', e => {
 });
 for (const ev of ['touchend', 'touchcancel', 'movestart']) map.on(ev, () => clearTimeout(lp));
 
-/* ---------- Radar, bussola, 2D/3D ---------- */
-function syncMini() {
-  mini.jumpTo({center: me || map.getCenter(), bearing: map.getBearing(), zoom: Math.max(map.getZoom() - 2.2, 11)});
-}
-map.on('move', () => {
-  syncMini();
-  $('#needle').style.transform = `rotate(${-map.getBearing()}deg)`;
-  $('#n3d').textContent = map.getPitch() > 5 ? '2D' : '3D';
-});
-$('#bNorth').addEventListener('click', () => map.easeTo({bearing: 0, duration: 600}));
-$('#b3d').addEventListener('click', () => map.easeTo({pitch: map.getPitch() > 5 ? 0 : 60, duration: 800}));
+function syncMini() { mini.jumpTo({center: me || map.getCenter(), bearing: map.getBearing(), zoom: Math.max(map.getZoom() - 2.2, 11)}); }
+map.on('move', syncMini);
 
 /* ---------- Tastiera ---------- */
 const PAN = {w: [0, -140], s: [0, 140], a: [-140, 0], d: [140, 0], arrowup: [0, -140], arrowdown: [0, 140], arrowleft: [-140, 0], arrowright: [140, 0]};
 addEventListener('keydown', e => {
-  if (e.target.closest && e.target.closest('input')) return;
+  if (!$('#tour').hidden) {
+    if (e.key === 'Escape') endTour(); else if (e.key === 'ArrowRight' || e.key === 'Enter') tourGo(1); else if (e.key === 'ArrowLeft') tourGo(-1); else return;
+    e.preventDefault(); return;
+  }
+  if (e.target.closest && e.target.closest('input')) { if (e.key === 'Escape') closeSearch(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (idx.open && !drive && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'enter', 'backspace'].includes(k)) {
+    const sec = SECTIONS[idx.s], n = idx.level === 'sec' ? SECTIONS.length : idx.level === 'cat' ? (sec.cats ? sec.cats.length : 2) : idx.list.length;
+    const step = k === 'arrowup' ? -1 : k === 'arrowdown' ? 1 : 0;
+    if (step && n) {
+      if (idx.level === 'sec') { idx.s = (idx.s + step + n) % n; renderIndex(); }
+      else if (idx.level === 'cat') { idx.c = (idx.c + step + n) % n; renderIndex(); }
+      else selectPlace((idx.p + step + n) % n);
+    } else if (k === 'arrowright' || k === 'enter') {
+      if (idx.level === 'sec') { idx.level = 'cat'; idx.c = 0; renderIndex(); }
+      else if (idx.level === 'cat') enterCat(idx.c);
+      else if (k === 'enter') cardDest();
+    } else back();
+    e.preventDefault(); return;
+  }
   if (PAN[k]) map.panBy(PAN[k], {duration: 250});
   else if (k === 'q') map.easeTo({bearing: map.getBearing() - 20, duration: 300});
   else if (k === 'e') map.easeTo({bearing: map.getBearing() + 20, duration: 300});
@@ -664,14 +878,23 @@ addEventListener('keydown', e => {
   else if (k === 'f') map.easeTo({pitch: Math.max(map.getPitch() - 10, 0), duration: 300});
   else if (k === '+' || k === '=') map.zoomIn();
   else if (k === '-') map.zoomOut();
-  else if (k === 'g') driveButton();
-  else if (k === 'escape') popup.remove();
+  else if (k === 'i' && !drive) idx.open ? closeIndex() : openIndex();
+  else if (k === '/' && !drive) openSearch();
+  else if (k === 'c') recenter();
+  else if (k === 'v' && !drive) toggle2d();
+  else if (k === 'n' && !drive) map.easeTo({bearing: 0, duration: 600});
+  else if (k === 'enter' && !drive) destHere();
+  else if ((k === 'delete' || k === 'backspace') && wp) clearWaypoint();
+  else if (k === 'p') simToggle();
+  else if (k === 'g') setDrive(!drive);
+  else if (k === 'h') startTour();
+  else if (k === 'escape') { if (!$('#card').hidden) hideCard(); else if (idx.open) closeIndex(); }
   else return;
   e.preventDefault();
 });
 
-/* ---------- Ricerca (Nominatim) ---------- */
-$('#search').addEventListener('submit', async e => {
+/* ---------- Ricerca ---------- */
+$('#searchbar').addEventListener('submit', async e => {
   e.preventDefault();
   const q = $('#q').value.trim(); if (!q) return;
   status('Cerco…', true);
@@ -679,11 +902,55 @@ $('#search').addEventListener('submit', async e => {
     const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=it&q=' + encodeURIComponent(q));
     const j = await r.json();
     if (!j[0]) { status('Nessun risultato per “' + q + '”'); return; }
-    status('');
-    $('#q').blur();
+    status(''); closeSearch();
     map.flyTo({center: [+j[0].lon, +j[0].lat], zoom: 16.2, pitch: 60, duration: 2500});
   } catch (err) { status('Ricerca non disponibile in questo momento'); }
 });
+
+/* ---------- Guida al primo avvio ---------- */
+const TOUR = [
+  {t: 'Benvenuto in Street Radar', target: null,
+    b: 'La tua città come la mappa di un open world: edifici in 3D, i posti utili segnati con i blip, il percorso in rosa. Ti mostro come funziona in sei passi.'},
+  {t: "L'indice", target: '#rail',
+    b: 'Sul bordo sinistro ci sono le sezioni: Personale, Soldi, Veicoli, Cibo e bevande, Negozi. Apri una sezione, scegli una categoria e ottieni l\'elenco dei posti dal più vicino, con la scheda di ognuno. Sulla mappa restano solo quei blip. Da tastiera: <kbd>I</kbd> apre l\'indice, le frecce scorrono, <kbd>Invio</kbd> sceglie.'},
+  {t: 'Muoversi sulla mappa', target: null,
+    b: 'Trascina per spostarti, rotella o pizzico per lo zoom, tasto destro trascinato o due dita per ruotare e inclinare. Da tastiera: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> per muoverti, <kbd>Q</kbd> <kbd>E</kbd> per ruotare, <kbd>R</kbd> <kbd>F</kbd> per inclinare.'},
+  {t: 'Destinazione', target: '#reticle',
+    b: 'Il cerchio al centro è il cursore: con <kbd>Invio</kbd>, o con il comando Imposta destinazione, la metti lì. Puoi anche usare il tasto destro o una pressione lunga su un punto, oppure sceglierla dalla scheda di un posto. Il percorso compare in rosa.'},
+  {t: 'Modalità guida', target: '#pDrive',
+    b: 'Con <kbd>G</kbd> la camera si mette dietro di te e segue il GPS: compaiono radar, tachimetro e indicazioni svolta per svolta. Con <kbd>P</kbd> simuli il viaggio sul percorso, comodo per provarla da fermo.'},
+  {t: 'Ultime cose', target: '#prompts',
+    b: 'In basso a destra trovi sempre i comandi disponibili, con il tasto accanto. Per vederti sulla mappa serve il permesso di posizione. I posti arrivano da OpenStreetMap: in città ci sono quasi tutti, in paese qualcuno può mancare. Questa guida la riapri con <kbd>H</kbd>.'}
+];
+let tourI = 0;
+function startTour() { if (drive) setDrive(false); if (idx.open) closeIndex(); tourI = 0; $('#tour').hidden = false; renderTour(); }
+function endTour() { $('#tour').hidden = true; store(TOUR_KEY, '1'); locate(); }
+function tourGo(d) { const n = tourI + d; if (n < 0) return; if (n >= TOUR.length) { endTour(); return; } tourI = n; renderTour(); }
+function renderTour() {
+  const s = TOUR[tourI], spot = $('#spot'), card = $('#tcard');
+  $('#tstep').textContent = `Passo ${tourI + 1} di ${TOUR.length}`;
+  $('#ttitle').textContent = s.t;
+  $('#ttext').innerHTML = s.b;
+  $('#tdots').innerHTML = TOUR.map((_, i) => `<i class="${i === tourI ? 'on' : ''}"></i>`).join('');
+  $('#tour .bk').hidden = tourI === 0;
+  $('#tour .nx').textContent = tourI === TOUR.length - 1 ? 'Inizia' : 'Avanti';
+  const el = s.target && $(s.target);
+  if (el && el.getBoundingClientRect().width) {
+    const r = el.getBoundingClientRect(), pad = 8;
+    Object.assign(spot.style, {left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px', opacity: 1});
+    card.classList.toggle('top', r.top > innerHeight * 0.55);
+  } else {
+    Object.assign(spot.style, {left: '50%', top: '50%', width: '0px', height: '0px'});
+    card.classList.remove('top');
+  }
+  $('#tour .nx').focus();
+}
+$('#tour .nx').addEventListener('click', () => tourGo(1));
+$('#tour .bk').addEventListener('click', () => tourGo(-1));
+$('#tour .sk').addEventListener('click', endTour);
+addEventListener('resize', () => { if (!$('#tour').hidden) renderTour(); });
+
+renderIndex();
 }
 </script>
 </body>
